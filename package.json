@@ -23,6 +23,8 @@
     "check:arch": "node scripts/check-architecture.mjs",
     "check:secrets": "node scripts/check-secrets.mjs",
     "security:check": "node scripts/security-check.mjs",
+    "drill:5xx": "node scripts/staging-5xx-drill.mjs",
+    "drill:blackhole": "node scripts/blackhole-drill.mjs",
     "security:protect-branch": "node scripts/set-branch-protection.mjs"
   },
   "dependencies": {

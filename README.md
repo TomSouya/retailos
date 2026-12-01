@@ -201,7 +201,8 @@ PII 字段使用 AES-256-GCM 加密存储（`enc:v1:` 前缀），读取时由 T
 ### 监控与告警
 
 - 抓取配置示例：`deploy/prometheus.example.yml`；
-- 告警规则示例：`deploy/alerts.example.yml`（数据库不可用、5xx 比例、慢请求、5xx 突增、前端错误突增）；
+- 告警规则示例：`deploy/alerts.example.yml`（数据库不可用、5xx 比例、慢请求、5xx 突增、前端错误突增，以及黑洞型故障：抓取中断、就绪探针失败、在飞请求不回落、探活结果过期）；
+- 黑洞型故障专用指标：`retailos_http_inflight_requests`（请求进入后不结束会持续升高）与 `retailos_db_health_age_seconds`（探活被阻塞时增大）；`/api/metrics` 只读后台探活缓存，数据库挂起时仍可抓取；
 - 探针：`/api/health/live`（存活）、`/api/health/ready`（就绪）；
 - 若设置 `METRICS_TOKEN`，在 Prometheus 中用 `authorization.credentials_file` 提供令牌。
 - 日志：设置 `LOG_FILE` 可直接采集文件，Docker 部署可直接复用 `deploy/promtail.example.yml`。
