@@ -200,3 +200,34 @@ ssh deploy@<host> "sudo systemctl start mysql"
 - 报告要求：复现步骤、请求/响应证据、CVSS、修复建议，且需与本仓库 `security:check` + `security-probe-extra.mjs` 结果对照。
 
 **验收**：外部报告零高危遗留，或高危项全部有修复提交与回归证据。
+
+### 2.2 本机自托管 runner（Actions → SSH 真实链路）
+
+目的：让 GitHub Actions 真的执行发布脚本，而不是只做本地手工部署。
+
+| 项 | 值 |
+| --- | --- |
+| 安装目录 | `C:/retailos-runner/agent` |
+| 名称 / 标签 | `retailos-local-pc` / `self-hosted, Windows, X64, retailos-local` |
+| 部署私钥 | `C:/retailos-runner/staging-deploy-key`（对应容器 `deploy` 用户） |
+| 工作流 | `.github/workflows/deploy-local.yml`（`workflow_dispatch`） |
+| 目标 | 准 staging 容器 `127.0.0.1:12222`（SSH）/ `13001`（API） |
+
+启动与停止（当前以控制台进程运行，未注册为 Windows 服务）：
+
+```bash
+cd /c/retailos-runner/agent && cmd //c run.cmd    # 前台/后台运行，Ctrl+C 或结束进程即离线
+```
+
+触发：
+
+```bash
+GITHUB_TOKEN=$(cat ~/.secrets/retailos-github.pat) \
+  node scripts/trigger-deploy.mjs --workflow deploy-local.yml --env staging
+```
+
+限制与注意：
+
+- runner 用的是本机用户上下文，**关机或结束进程后离线**；需要长期可用请用管理员执行 `config.cmd --runasservice` 注册服务；
+- 私钥放在 runner 本地文件而非 GitHub Secrets（token 无 `Secrets: write`），因此该工作流**只适合本机演练**；
+- 容器重启后 `/run/nologin` 会导致 SSH 被拒，需 `docker exec retailos-staging rm -f /run/nologin`。
