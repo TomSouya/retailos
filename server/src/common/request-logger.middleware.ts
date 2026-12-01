@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { NextFunction, Request, Response } from 'express'
 import { log, type LogLevel } from './logger'
-import { recordHttpRequest } from './metrics'
+import { beginRequest, endRequest, recordHttpRequest } from './metrics'
 import { runWithRequestContext, safeTraceId } from './request-context'
 
 const SLOW_REQUEST_MS = 800
@@ -38,7 +38,18 @@ export function requestLogger(
   const startedAt = Date.now()
   const path = req.originalUrl?.split('?')[0] || req.url
 
+  // 在飞请求计数：请求未结束时不会归零，用于发现「挂起但无 5xx」的故障
+  beginRequest()
+  let settled = false
+  const settleInflight = () => {
+    if (settled) return
+    settled = true
+    endRequest()
+  }
+  res.on('close', settleInflight)
+
   res.on('finish', () => {
+    settleInflight()
     const durationMs = Date.now() - startedAt
     if (HEALTH_PATHS.has(path)) return
 

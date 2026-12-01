@@ -53,3 +53,46 @@ groups:
         annotations:
           summary: 10 分钟内前端错误超过 10 条
           description: 在日志系统检索 event=client_error，按 route 与 traceId 定位页面。
+
+      # ---- 以下三条覆盖「黑洞型」故障：请求挂起、没有 5xx、指标也可能抓不到 ----
+      - alert: RetailOSMetricsScrapeDown
+        expr: up{job="retailos"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 指标抓取连续 2 分钟失败
+          description: >-
+            /api/metrics 抓不到通常意味着进程已死或事件循环/连接池被拖死。
+            数据库黑洞故障时 5xx 计数不会增长，此规则是主要兜底信号。
+
+      - alert: RetailOSReadyProbeFailing
+        expr: probe_success{job="retailos-ready"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 就绪探针连续 2 分钟失败
+          description: >-
+            需要 blackbox_exporter 探测 /api/health/ready（见 prometheus.example.yml）。
+            数据库挂起时该探针会超时失败，而 5xx 比例为 0。
+
+      - alert: RetailOSRequestsStuck
+        expr: retailos_http_inflight_requests > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 在飞请求数 5 分钟未回落
+          description: >-
+            retailos_http_inflight_requests 持续偏高说明请求进入后迟迟不结束，
+            典型原因是数据库连接被静默丢弃。结合数据库与就绪探针一起看。
+
+      - alert: RetailOSDbHealthStale
+        expr: retailos_db_health_age_seconds > 60
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 数据库探活结果超过 60 秒未更新
+          description: 探活查询被阻塞，说明连接层已不可用；此时 db_up 可能是过期值。
