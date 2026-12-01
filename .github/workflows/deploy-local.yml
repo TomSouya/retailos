@@ -73,10 +73,11 @@ jobs:
           ART="retailos-${GITHUB_SHA}.tar.gz"
           scp -P 12222 -i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             "$ART" deploy@127.0.0.1:/tmp/
-          ssh -p 12222 -i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+          # 去掉 CR：Windows 工作区的 .sh 可能是 CRLF，Linux 侧 set -euo pipefail 会因尾部 \r 报错
+          tr -d '\r' < deploy/deploy.sh | ssh -p 12222 -i "$KEY" \
+            -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             deploy@127.0.0.1 \
-            "RETAILOS_ROOT='/opt/retailos' bash -s -- '${GITHUB_SHA}' '/tmp/${ART}'" \
-            < deploy/deploy.sh
+            "RETAILOS_ROOT='/opt/retailos' bash -s -- '${GITHUB_SHA}' '/tmp/${ART}'"
 
       - name: Health check
         run: |

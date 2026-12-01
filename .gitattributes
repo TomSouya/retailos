@@ -1,0 +1,5 @@
+# shell 脚本一律保持 LF：
+# Windows 上 core.autocrlf=true 会把 checkout 的脚本转成 CRLF，
+# 而 deploy-local.yml 会把脚本流式传给 Linux 容器执行，
+# 带 \r 的 `set -euo pipefail` 会报 "pipefail\r: invalid option name"。
+*.sh text eol=lf
