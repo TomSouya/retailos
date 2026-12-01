@@ -59,6 +59,15 @@ npm run server    # 后端 http://127.0.0.1:3000
 npm run dev       # 前端 http://127.0.0.1:5173，/api 代理到 3000
 ```
 
+Windows 上若 3000 报 `EACCES`（落入 `netsh interface ipv4 show excludedportrange` 的保留段），换端口启动：
+
+```bash
+PORT=3100 npm run server
+VITE_API_PROXY_TARGET=http://127.0.0.1:3100 npm run dev
+```
+
+彻底恢复 3000 可用需管理员执行 `net stop winnat && net start winnat`（会重建 Hyper-V 保留段）。
+
 首次启动会自动执行迁移并写入演示数据。
 
 ### 5. 演示账号
@@ -116,6 +125,11 @@ npm run dev       # 前端 http://127.0.0.1:5173，/api 代理到 3000
 | `npm run check:arch` | 架构守卫：Agent 层禁止直连数据库 |
 | `npm run check:secrets` | 扫描已跟踪文件中的密钥与私钥 |
 | `npm run security:check` | 安全回归：安全头、CORS、JWT 篡改、越权、SQL 注入、PII 脱敏 |
+| `node scripts/security-probe-extra.mjs` | 补充安全探针：跨店 IDOR、storeId 绕过、退款金额篡改、alg=none、Agent 范围与 SSE 注入 |
+| `node scripts/load-test.mjs --scenario all` | 容量基线压测：订单分页 / 库存 / 驾驶舱 / Agent SSE，输出 RPS 与 p50/p95/p99 |
+| `node scripts/alert-drill.mjs` | 告警演练：按 `deploy/alerts.example.yml` 阈值判断慢请求与前端错误是否应触发 |
+| `bash scripts/deploy-drill.sh` | 发布/回滚演练：沙箱内验证健康检查门禁、失败自动回滚、`rollback.sh` 恢复上一版 |
+| `node scripts/verify-mobile-sticky.mjs` | 移动端宽表首列固定验证（`NEGATIVE_CONTROL=1` 作为负向对照） |
 
 e2e 说明：
 
