@@ -38,10 +38,13 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
+      - name: Check Node (runner 预装)
+        # 不用 actions/setup-node：它要从 github.com 下载 Node 发行包，
+        # 本机网络对 github.com 时通时断，实测会卡在 Setup Node 数分钟。
+        run: |
+          node -v
+          npm -v
+          node -e "const major=Number(process.versions.node.split('.')[0]); if (major < 22) { console.error('需要 Node >= 22，当前 ' + process.versions.node); process.exit(1) }"
 
       - name: Install dependencies
         run: |
