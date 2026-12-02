@@ -1,7 +1,7 @@
 name: Deploy local staging
 
 # 演练用途：在「本机自托管 runner」上跑完整发布链路（Actions → SSH → systemd → 健康检查），
-# 目标是一台跑在本机 Docker 里的准 staging 容器（127.0.0.1:12222 / 13001）。
+# 目标是一台跑在本机 Docker 里的准 staging 容器（默认 127.0.0.1:12022 / 18001，端口以 docker ps 为准）。
 # 生产环境请使用 deploy.yml（ubuntu-latest + DEPLOY_* secrets）。
 #
 # 为什么不用 secrets：本仓库的 fine-grained token 没有 Secrets: write，
@@ -71,20 +71,20 @@ jobs:
           set -euo pipefail
           KEY="C:/retailos-runner/staging-deploy-key"
           ART="retailos-${GITHUB_SHA}.tar.gz"
-          scp -P 12222 -i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+          scp -P "12022" -i "$KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             "$ART" deploy@127.0.0.1:/tmp/
           # 去掉 CR：Windows 工作区的 .sh 可能是 CRLF，Linux 侧 set -euo pipefail 会因尾部 \r 报错
-          tr -d '\r' < deploy/deploy.sh | ssh -p 12222 -i "$KEY" \
+          tr -d '\r' < deploy/deploy.sh | ssh -p "12022" -i "$KEY" \
             -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
             deploy@127.0.0.1 \
             "RETAILOS_ROOT='/opt/retailos' bash -s -- '${GITHUB_SHA}' '/tmp/${ART}'"
 
       - name: Health check
         run: |
-          curl -fsS --max-time 10 http://127.0.0.1:13001/api/health/ready
+          curl -fsS --max-time 10 "http://127.0.0.1:18001/api/health/ready"
           echo
           cat <<'EOF'
-          部署完成：http://127.0.0.1:13001/api/health/ready 返回 ok
-          回滚：ssh -p 12222 -i C:/retailos-runner/staging-deploy-key deploy@127.0.0.1 \
+          部署完成：http://127.0.0.1:18001/api/health/ready 返回 ok
+          回滚：ssh -p "12022" -i C:/retailos-runner/staging-deploy-key deploy@127.0.0.1 \
                  "RETAILOS_ROOT='/opt/retailos' bash -s" < deploy/rollback.sh
           EOF
