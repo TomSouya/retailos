@@ -95,12 +95,17 @@ node scripts/trigger-deploy.mjs --env staging --rollback
 
 ### 2.1 已落地：本机 Docker 准 staging（2026-12-01）
 
+> **端口可能变化**：Windows 的 TCP 保留段（`netsh interface ipv4 show excludedportrange protocol=tcp`）重启后会变，
+> 若容器启动报 `bind: An attempt was made to access a socket in a way forbidden by its access permissions`，
+> 说明映射端口落进了保留段，换一对端口重建容器即可；实际端口以 `docker ps` 为准。
+
+
 容器：`retailos-staging`（镜像 `retailos-staging:snap-20261201`，基于 `jrei/systemd-ubuntu:22.04` + Node 22 + systemd）
 
 | 项 | 值 |
 | --- | --- |
-| SSH | `127.0.0.1:12222`，用户 `deploy`，私钥 `C:\Users\张梓材\.secrets\retailos-staging-drill_ed25519` |
-| API | `127.0.0.1:13001` → 容器 3000 |
+| SSH | `127.0.0.1:12022`，用户 `deploy`，私钥 `C:\Users\张梓材\.secrets\retailos-staging-drill_ed25519` |
+| API | `127.0.0.1:18001` → 容器 3000 |
 | 部署根 | `/opt/retailos`（`releases/` + `shared/.env`） |
 | 数据库 | 宿主机 MySQL（`host.docker.internal:3306`），与本地开发共用同一库 |
 | 服务单元 | `retailos.service`（User=retailos，`node server/dist/main.js`） |
@@ -112,7 +117,7 @@ node scripts/trigger-deploy.mjs --env staging --rollback
 # 1) 启动带 systemd 的容器（注意：Windows 排除端口 2970-3069，勿用 3000 段）
 docker run -d --name retailos-staging --privileged --hostname retailos-staging \
   --add-host=host.docker.internal:host-gateway \
-  -p 12222:22 -p 13001:3000 --tmpfs /run --tmpfs /run/lock \
+  -p 12022:22 -p 18001:3000 --tmpfs /run --tmpfs /run/lock \
   -v /sys/fs/cgroup:/sys/fs/cgroup:rw --cgroupns=host --restart unless-stopped \
   jrei/systemd-ubuntu:22.04 /lib/systemd/systemd
 
@@ -137,12 +142,12 @@ docker exec retailos-staging rm -f /run/nologin
 ```bash
 tar -czf /tmp/retailos-$REL.tar.gz dist server/dist server/package.json \
   server/package-lock.json package.json package-lock.json deploy README.md
-scp -P 12222 -i ~/.secrets/retailos-staging-drill_ed25519 /tmp/retailos-$REL.tar.gz deploy@127.0.0.1:/tmp/
-ssh -p 12222 -i ~/.secrets/retailos-staging-drill_ed25519 deploy@127.0.0.1 \
+scp -P 12022 -i ~/.secrets/retailos-staging-drill_ed25519 /tmp/retailos-$REL.tar.gz deploy@127.0.0.1:/tmp/
+ssh -p 12022 -i ~/.secrets/retailos-staging-drill_ed25519 deploy@127.0.0.1 \
   "RETAILOS_ROOT='/opt/retailos' bash -s -- '$REL' '/tmp/retailos-$REL.tar.gz'" < deploy/deploy.sh
 
 # 回滚
-ssh -p 12222 -i ~/.secrets/retailos-staging-drill_ed25519 deploy@127.0.0.1 \
+ssh -p 12022 -i ~/.secrets/retailos-staging-drill_ed25519 deploy@127.0.0.1 \
   "RETAILOS_ROOT='/opt/retailos' bash -s" < deploy/rollback.sh
 ```
 
@@ -215,7 +220,7 @@ ssh deploy@<host> "sudo systemctl start mysql"
 | 名称 / 标签 | `retailos-local-pc` / `self-hosted, Windows, X64, retailos-local` |
 | 部署私钥 | `C:/retailos-runner/staging-deploy-key`（对应容器 `deploy` 用户） |
 | 工作流 | `.github/workflows/deploy-local.yml`（`workflow_dispatch`；无 runner 时任务会一直排队） |
-| 目标 | 准 staging 容器 `127.0.0.1:12222`（SSH）/ `13001`（API） |
+| 目标 | 准 staging 容器 `127.0.0.1:12022`（SSH）/ `18001`（API） |
 
 重装步骤（需要时约 5 分钟）：
 
