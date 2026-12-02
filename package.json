@@ -25,7 +25,8 @@
     "security:check": "node scripts/security-check.mjs",
     "drill:5xx": "node scripts/staging-5xx-drill.mjs",
     "drill:blackhole": "node scripts/blackhole-drill.mjs",
-    "security:protect-branch": "node scripts/set-branch-protection.mjs"
+    "security:protect-branch": "node scripts/set-branch-protection.mjs",
+    "security:logic": "node scripts/security-probe-logic.mjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
