@@ -182,6 +182,18 @@ PII 字段使用 AES-256-GCM 加密存储（`enc:v1:` 前缀），读取时由 T
 - **stub**：本地确定性模型，用于自动化测试。
 - **真实模型**：任何 OpenAI 兼容接口；只输出 JSON Schema 组件描述，服务端白名单校验后渲染，禁止直出 HTML/CSS。
 
+接真实模型只需四个变量（示例为 ModelScope 托管的 DeepSeek，其他 OpenAI 兼容服务同理）：
+
+```bash
+LLM_PROVIDER=openai
+LLM_BASE_URL=https://api-inference.modelscope.cn/v1
+LLM_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017
+LLM_API_KEY=<你的 key>
+```
+
+两点注意：`LLM_BASE_URL` 要带 `/v1`（客户端会自行拼接 `/chat/completions`）；`LLM_PROVIDER` 只是标识，具体模型由 `LLM_MODEL` 决定。
+工具调用走 OpenAI 的 `tools` / `tool_calls` 协议，不支持该协议的模型会退化为纯文本回答。
+
 ## 可观测性
 
 | 端点 | 用途 |
