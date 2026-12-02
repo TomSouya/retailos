@@ -188,7 +188,8 @@ PII 字段使用 AES-256-GCM 加密存储（`enc:v1:` 前缀），读取时由 T
 LLM_PROVIDER=openai
 LLM_BASE_URL=https://api-inference.modelscope.cn/v1
 LLM_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017
-LLM_API_KEY=<你的 key>
+# 最后一行填你自己的 key，切勿提交真实值
+LLM_API_KEY=
 ```
 
 两点注意：`LLM_BASE_URL` 要带 `/v1`（客户端会自行拼接 `/chat/completions`）；`LLM_PROVIDER` 只是标识，具体模型由 `LLM_MODEL` 决定。
