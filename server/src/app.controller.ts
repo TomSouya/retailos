@@ -9,13 +9,21 @@ import {
 import { InjectDataSource } from '@nestjs/typeorm'
 import { DataSource } from 'typeorm'
 import { renderMetrics } from './common/metrics'
+import {
+  dbHealthSnapshot,
+  ensureDbHealthMonitor,
+  probeDb,
+} from './common/db-health'
 
 @Controller('api')
 export class AppController {
   constructor(
     @InjectDataSource()
     private readonly dataSource: DataSource,
-  ) {}
+  ) {
+    // 后台探活：让 /api/metrics 不必自己查库，数据库故障时抓取仍能返回
+    ensureDbHealthMonitor(this.dataSource)
+  }
 
   private baseInfo() {
     return {
@@ -27,12 +35,8 @@ export class AppController {
   }
 
   private async databaseUp() {
-    try {
-      await this.dataSource.query('SELECT 1')
-      return true
-    } catch {
-      return false
-    }
+    // 带超时 + 单飞，最多等待 DB_PROBE_TIMEOUT_MS（默认 2s）后判定不可用
+    return probeDb(this.dataSource)
   }
 
   @Get('health')
@@ -76,6 +80,8 @@ export class AppController {
     if (token && authorization !== `Bearer ${token}`) {
       throw new UnauthorizedException('指标接口需要令牌')
     }
-    return renderMetrics(await this.databaseUp())
+    // 只读后台探活缓存：数据库挂起时抓取不会被阻塞（否则监控自身失明）
+    const snapshot = dbHealthSnapshot()
+    return renderMetrics(snapshot.healthy, snapshot.ageSeconds)
   }
 }

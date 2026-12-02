@@ -749,6 +749,41 @@ ol {
   .stat-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  /* 移动端宽表：首列吸边，横向滚动时保持可见 */
+  .el-table .el-table__header-wrapper th.el-table__cell:first-child,
+  .el-table .el-table__body-wrapper td.el-table__cell:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 3;
+    background: var(--surface);
+  }
+
+  .el-table .el-table__header-wrapper th.el-table__cell:first-child {
+    z-index: 4;
+  }
+
+  .el-table .el-table__body tr:hover > td.el-table__cell:first-child {
+    background: var(--el-fill-color-light, #f5f7fa);
+  }
+
+  /* 右侧固定列在窄屏会与首列吸边挤占可视区，移动端改为随表滚动 */
+  .el-table .el-table__cell.el-table-fixed-column--right {
+    position: static !important;
+  }
+
+  /* 首列右侧渐变投影，提示可横向滚动 */
+  .el-table .el-table__body-wrapper td.el-table__cell:first-child::after,
+  .el-table .el-table__header-wrapper th.el-table__cell:first-child::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: -10px;
+    bottom: 0;
+    width: 10px;
+    background: linear-gradient(to right, rgba(11, 15, 23, 0.1), rgba(11, 15, 23, 0));
+    pointer-events: none;
+  }
 }
 
 @media (max-width: 480px) {

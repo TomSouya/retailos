@@ -4,9 +4,13 @@ import { defineConfig } from 'vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 
+// 后端地址可用环境变量覆盖：Windows 上 3000 有时落入系统保留端口段（netsh excludedportrange），
+// 此时以 VITE_API_PROXY_TARGET=http://127.0.0.1:3100 启动并在后端侧用 PORT=3100。
+const apiTarget = process.env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:3000'
+
 const apiProxy = {
   '/api': {
-    target: 'http://127.0.0.1:3000',
+    target: apiTarget,
     changeOrigin: true,
   },
 }
