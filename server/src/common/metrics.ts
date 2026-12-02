@@ -1,7 +1,15 @@
 // 轻量进程内指标：供 /api/metrics 以 Prometheus 文本格式暴露。
-// 多实例部署时需改为共享存储或使用 Prometheus 客户端库。
+//
+// 多实例注意：
+// - 耗时用 histogram 而不是 summary：summary 的分位数无法跨实例合并，
+//   histogram 的 _bucket 可以用 histogram_quantile() 在多实例上聚合；
+// - 计数器天然可累加，按实例抓取后 sum by (...) 得到集群总量；
+// - 进程内不做跨实例聚合，交给 Prometheus 多次抓取。
 const counters = new Map<string, number>()
 const clientErrorCounters = new Map<string, number>()
+
+const DURATION_BUCKETS_MS = [10, 25, 50, 100, 200, 400, 800, 1600, 3200, 6400]
+const bucketCounts = new Array(DURATION_BUCKETS_MS.length).fill(0)
 let durationSecondsSum = 0
 let durationCount = 0
 let error5xx = 0
@@ -31,6 +39,11 @@ export function recordHttpRequest(
   durationSecondsSum += durationMs / 1000
   durationCount += 1
   if (status >= 500) error5xx += 1
+
+  // 累积直方图：所有 >= 当前耗时 的桶上界都要 +1
+  for (let i = 0; i < DURATION_BUCKETS_MS.length; i += 1) {
+    if (durationMs <= DURATION_BUCKETS_MS[i]) bucketCounts[i] += 1
+  }
 }
 
 export function recordClientError(source: string) {
@@ -55,8 +68,17 @@ export function renderMetrics(
   }
 
   lines.push(
-    '# HELP retailos_http_request_duration_seconds HTTP 请求耗时',
-    '# TYPE retailos_http_request_duration_seconds summary',
+    '# HELP retailos_http_request_duration_seconds HTTP 请求耗时（histogram，可跨实例聚合）',
+    '# TYPE retailos_http_request_duration_seconds histogram',
+  )
+  for (let i = 0; i < DURATION_BUCKETS_MS.length; i += 1) {
+    const le = (DURATION_BUCKETS_MS[i] / 1000).toString()
+    lines.push(
+      `retailos_http_request_duration_seconds_bucket{le="${le}"} ${bucketCounts[i]}`,
+    )
+  }
+  lines.push(
+    `retailos_http_request_duration_seconds_bucket{le="+Inf"} ${durationCount}`,
     `retailos_http_request_duration_seconds_sum ${durationSecondsSum.toFixed(6)}`,
     `retailos_http_request_duration_seconds_count ${durationCount}`,
   )
