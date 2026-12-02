@@ -96,3 +96,27 @@ groups:
         annotations:
           summary: 数据库探活结果超过 60 秒未更新
           description: 探活查询被阻塞，说明连接层已不可用；此时 db_up 可能是过期值。
+
+      # ---- 限流后端兜底：Redis 掉线 → 自动降级为进程内计数，多实例配额会被放大 ----
+      - alert: RetailOSRateLimitFallback
+        expr: retailos_rate_limit_fallback_active == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 限流已降级为进程内计数
+          description: >-
+            Redis 不可用（或未配置 REDIS_URL），限流退化为每个实例各自计数，
+            多副本部署时总配额会被放大 N 倍。检查 Redis 可用性与 REDIS_URL；
+            该指标由请求驱动，无流量时不会更新，可配合 Redis 自身的 up 指标交叉确认。
+
+      - alert: RetailOSRateLimitRedisErrors
+        expr: increase(retailos_rate_limit_redis_errors_total[10m]) > 3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 限流访问 Redis 持续报错
+          description: >-
+            10 分钟内限流层访问 Redis 失败超过 3 次，通常是网络抖动、连接数打满或 Redis 重启；
+            服务会自动每 30 秒重试并恢复，无需重启进程。

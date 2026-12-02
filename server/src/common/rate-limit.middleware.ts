@@ -6,6 +6,7 @@
 import type { NextFunction, Request, Response } from 'express'
 import Redis from 'ioredis'
 import { log } from './logger'
+import { recordRateLimitRedisError, setRateLimitStore } from './metrics'
 
 type Bucket = { count: number; resetAt: number }
 type Hit = { count: number; resetAt: number; store: 'redis' | 'memory' }
@@ -17,6 +18,9 @@ let loaded = false
 
 let redis: Redis | null = null
 let redisUnavailable = false
+// 降级后每隔一段时间重试一次，Redis 恢复后能自动切回共享计数
+const REDIS_RETRY_MS = 30_000
+let redisRetryAt = 0
 
 function loadConfig() {
   if (loaded) return
@@ -28,7 +32,15 @@ function loadConfig() {
 }
 
 function client(): Redis | null {
-  if (redisUnavailable) return null
+  if (redisUnavailable) {
+    if (Date.now() < redisRetryAt) return null
+    // 到点重试：丢弃旧连接，重新建立
+    redisUnavailable = false
+    if (redis) {
+      redis.disconnect()
+      redis = null
+    }
+  }
   const url = String(process.env.REDIS_URL || '').trim()
   if (!url) {
     redisUnavailable = true
@@ -47,6 +59,8 @@ function client(): Redis | null {
       // 只记录一次，避免刷屏；后续请求自动走内存降级
       if (!redisUnavailable) {
         redisUnavailable = true
+        redisRetryAt = Date.now() + REDIS_RETRY_MS
+        recordRateLimitRedisError()
         log('warn', 'rate_limit_redis_unavailable', {
           message: error instanceof Error ? error.message : String(error),
         })
@@ -97,6 +111,8 @@ async function hit(key: string): Promise<Hit> {
     } catch (error) {
       if (!redisUnavailable) {
         redisUnavailable = true
+        redisRetryAt = Date.now() + REDIS_RETRY_MS
+        recordRateLimitRedisError()
         log('warn', 'rate_limit_redis_failed_fallback', {
           message: error instanceof Error ? error.message : String(error),
         })
@@ -123,6 +139,7 @@ export async function rateLimit(
 
   try {
     const result = await hit(clientKey(req))
+    setRateLimitStore(result.store)
     const remaining = Math.max(maxRequests - result.count, 0)
     res.setHeader('X-RateLimit-Limit', String(maxRequests))
     res.setHeader('X-RateLimit-Remaining', String(remaining))

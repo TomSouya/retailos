@@ -8,6 +8,10 @@
 const counters = new Map<string, number>()
 const clientErrorCounters = new Map<string, number>()
 
+// 限流后端状态：0=Redis（多实例共享），1=进程内内存（降级，多实例配额会被放大）
+let rateLimitFallbackActive = 0
+let rateLimitRedisErrors = 0
+
 const DURATION_BUCKETS_MS = [10, 25, 50, 100, 200, 400, 800, 1600, 3200, 6400]
 const bucketCounts = new Array(DURATION_BUCKETS_MS.length).fill(0)
 let durationSecondsSum = 0
@@ -48,6 +52,18 @@ export function recordHttpRequest(
 
 export function recordClientError(source: string) {
   clientErrorCounters.set(source, (clientErrorCounters.get(source) || 0) + 1)
+}
+
+/**
+ * 记录本次请求实际使用的限流后端。
+ * Redis 不可用时会降级为内存计数，此时该 gauge 置 1，用于告警兜底。
+ */
+export function setRateLimitStore(store: 'redis' | 'memory') {
+  rateLimitFallbackActive = store === 'memory' ? 1 : 0
+}
+
+export function recordRateLimitRedisError() {
+  rateLimitRedisErrors += 1
 }
 
 export function renderMetrics(
@@ -116,6 +132,18 @@ export function renderMetrics(
       `retailos_db_health_age_seconds ${dbAgeSeconds.toFixed(1)}`,
     )
   }
+
+  lines.push(
+    '# HELP retailos_rate_limit_fallback_active 限流是否降级为进程内计数（1=已降级，多实例配额会被放大）',
+    '# TYPE retailos_rate_limit_fallback_active gauge',
+    `retailos_rate_limit_fallback_active ${rateLimitFallbackActive}`,
+  )
+
+  lines.push(
+    '# HELP retailos_rate_limit_redis_errors_total 限流访问 Redis 失败次数',
+    '# TYPE retailos_rate_limit_redis_errors_total counter',
+    `retailos_rate_limit_redis_errors_total ${rateLimitRedisErrors}`,
+  )
 
   lines.push(
     '# HELP retailos_process_uptime_seconds 进程运行时长',
