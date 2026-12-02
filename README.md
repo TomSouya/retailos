@@ -198,7 +198,22 @@ PII 字段使用 AES-256-GCM 加密存储（`enc:v1:` 前缀），读取时由 T
 - 前端错误：全局捕获 Vue、`window.onerror` 与 `unhandledrejection`，上报到 `POST /api/client-errors`，同一错误 60 秒去重、每次会话最多 20 条；指标为 `retailos_client_errors_total{source=...}`；
 - 采集示例：`deploy/promtail.example.yml`（Docker stdout → Loki），也可用 Fluent Bit / Vector 采集同样的 JSON 行。
 
-限流与指标为单实例内存实现，多实例需替换为 Redis 或 Prometheus 客户端。
+### 多实例部署
+
+服务本身无状态，可以直接起多副本，但有三件事必须一起做：
+
+| 项 | 做法 | 不做的后果 |
+| --- | --- | --- |
+| 限流计数 | 设 `REDIS_URL`（如 `redis://127.0.0.1:6379`），用 Redis 共享计数 | 每台机器各自放行，总配额被放大 N 倍 |
+| 指标聚合 | 每个实例分别抓 `/api/metrics`（Prometheus 多 target），耗时用 `histogram_quantile()` 聚合 | summary 的分位数不可跨实例合并，p95 会失真 |
+| 数据库迁移 | 部署时跑一次 `npm --prefix server run migration:run`，实例启动设 `DB_MIGRATIONS_RUN=false` | 多实例同时启动会并发执行迁移，可能互相锁表 |
+
+其他约束：
+
+- 未配置 `REDIS_URL` 或 Redis 不可用时自动降级为进程内计数，**只对单实例正确**，日志会打 `rate_limit_redis_failed_fallback`；
+- `/api/health*` 与 `/api/metrics` 不参与限流，避免流量高峰把监控自己限成 429；
+- Agent 走 SSE 长连接，负载均衡需支持流式响应（不要开响应缓冲）；
+- 各环境使用独立数据库（开发 `retailos`、准 staging `retailos_staging`），避免测试互相污染。
 
 ### 监控与告警
 
