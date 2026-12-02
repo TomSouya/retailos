@@ -35,7 +35,7 @@
     "element-plus": "^2.14.9",
     "pinia": "^4.1.0",
     "vue": "^3.5.44",
-    "vue-router": "^5.5.1"
+    "vue-router": "^5.5.3"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^6.0.10",
