@@ -234,6 +234,7 @@ LLM_API_KEY=
 
 - 抓取配置示例：`deploy/prometheus.example.yml`；
 - 告警规则示例：`deploy/alerts.example.yml`（数据库不可用、5xx 比例、慢请求、5xx 突增、前端错误突增，以及黑洞型故障：抓取中断、就绪探针失败、在飞请求不回落、探活结果过期）；
+- 限流后端：`RetailOSRateLimitFallback` / `RetailOSRateLimitRedisErrors` 由请求驱动，零流量时不会更新；因此额外接入 `redis_exporter`（`deploy/prometheus.example.yml` 的 `job_name: redis`），用 `redis_up` / `up` 做主动探测，补 `RetailOSRedisDown`、`RetailOSRedisExporterDown`、`RetailOSRedisNoMemoryLimit` 三条规则；
 - 黑洞型故障专用指标：`retailos_http_inflight_requests`（请求进入后不结束会持续升高）与 `retailos_db_health_age_seconds`（探活被阻塞时增大）；`/api/metrics` 只读后台探活缓存，数据库挂起时仍可抓取；
 - 探针：`/api/health/live`（存活）、`/api/health/ready`（就绪）；
 - 若设置 `METRICS_TOKEN`，在 Prometheus 中用 `authorization.credentials_file` 提供令牌。

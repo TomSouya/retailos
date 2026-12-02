@@ -120,3 +120,40 @@ groups:
           description: >-
             10 分钟内限流层访问 Redis 失败超过 3 次，通常是网络抖动、连接数打满或 Redis 重启；
             服务会自动每 30 秒重试并恢复，无需重启进程。
+
+      # ---- Redis 自身存活：上面两条都由「业务请求」驱动，零流量时 Redis 挂了不会触发 ----
+      # 这里靠 redis_exporter（见 deploy/prometheus.example.yml 的 job_name: redis）主动探测，
+      # 无论有没有流量都能发现 Redis 进程消失、端口不可达、认证失败。
+      - alert: RetailOSRedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Redis 不可达，限流已降级为进程内计数
+          description: >-
+            redis_exporter 判定 Redis 连不上（redis_up=0）。服务不会崩，
+            限流会自动降级并在 30 秒后重试，但多副本下总配额会被放大 N 倍。
+            检查容器/进程状态、端口 16379、maxmemory 是否触发 noeviction 拒绝写入。
+
+      - alert: RetailOSRedisExporterDown
+        expr: up{job="redis"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: redis_exporter 抓取失败，Redis 监控本身失效
+          description: >-
+            抓不到 exporter 时 redis_up 是过期值，RetailOSRedisDown 会静默失效。
+            检查 redis_exporter 容器与 19121 端口；这是「监控的监控」，不要长期忽略。
+
+      - alert: RetailOSRedisNoMemoryLimit
+        expr: redis_config_maxmemory == 0
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: Redis 未设置 maxmemory 上限
+          description: >-
+            maxmemory=0 表示不限制。CONFIG SET 在重启后会丢，需写进启动参数
+            （--maxmemory 256mb --maxmemory-policy noeviction）。
