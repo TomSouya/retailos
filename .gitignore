@@ -31,3 +31,5 @@ backups/
 .env.*
 !.env.example
 
+# 本地扫描报告（ZAP 等）
+reports/

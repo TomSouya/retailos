@@ -126,6 +126,7 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:3100 npm run dev
 | `npm run check:secrets` | 扫描已跟踪文件中的密钥与私钥 |
 | `npm run security:check` | 安全回归：安全头、CORS、JWT 篡改、越权、SQL 注入、PII 脱敏 |
 | `node scripts/security-probe-extra.mjs` | 补充安全探针：跨店 IDOR、storeId 绕过、退款金额篡改、alg=none、Agent 范围与 SSE 注入 |
+| `node scripts/security-probe-logic.mjs` | 业务逻辑探针：导出作用域与脱敏、审批门店范围、鉴权先于存在性、分页边界、CSV 公式转义 |
 | `node scripts/load-test.mjs --scenario all` | 容量基线压测：订单分页 / 库存 / 驾驶舱 / Agent SSE，输出 RPS 与 p50/p95/p99 |
 | `node scripts/alert-drill.mjs` | 告警演练：按 `deploy/alerts.example.yml` 阈值判断慢请求与前端错误是否应触发 |
 | `bash scripts/deploy-drill.sh` | 发布/回滚演练：沙箱内验证健康检查门禁、失败自动回滚、`rollback.sh` 恢复上一版 |
