@@ -228,6 +228,8 @@ LLM_API_KEY=
 - Agent 走 SSE 长连接，负载均衡需支持流式响应（不要开响应缓冲）；
 - 各环境使用独立数据库（开发 `retailos`、准 staging `retailos_staging`），避免测试互相污染。
 
+详细的 Redis 与 staging 独立库部署步骤见 `docs/deploy-redis-staging.md`。
+
 ### 监控与告警
 
 - 抓取配置示例：`deploy/prometheus.example.yml`；
