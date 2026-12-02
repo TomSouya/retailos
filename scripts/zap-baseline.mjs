@@ -31,7 +31,7 @@ if (!target) {
 }
 const name = args.name || 'scan'
 const minutes = args.minutes || '2'
-const image = process.env.ZAP_IMAGE || 'zaproxy/zap-stable:latest'
+const image = process.env.ZAP_IMAGE || 'ghcr.io/zaproxy/zaproxy:stable'
 const outDir = path.resolve('reports/zap')
 fs.mkdirSync(outDir, { recursive: true })
 
@@ -44,10 +44,12 @@ try {
     [
       'run',
       '--rm',
+      '--entrypoint',
+      'python3',
       '-v',
       `${dockerPath}:/zap/wrk:rw`,
       image,
-      'zap-baseline.py',
+      '/zap/zap-baseline.py',
       '-t',
       target,
       '-r',
