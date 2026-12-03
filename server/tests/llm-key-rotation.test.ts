@@ -114,6 +114,78 @@ describe('LlmService 多 key 兜底', () => {
     expect(reply.usage?.totalTokens).toBe(12)
   })
 
+  it('编号式配置：第二段可以是完全不同的供应商（base url 与 model 都换）', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ error: { message: 'insufficient balance' } }, 429))
+      .mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: 'ok' } }] }))
+
+    const service = makeService({
+      LLM_PROVIDER: 'openai',
+      LLM_1_BASE_URL: 'https://api.coarena.example/v1',
+      LLM_1_MODEL: 'coarena-chat',
+      LLM_1_API_KEY: 'c-key',
+      LLM_2_BASE_URL: 'https://api-inference.modelscope.cn/v1',
+      LLM_2_MODEL: 'deepseek-ai/DeepSeek-V4.1-Flash-1017',
+      LLM_2_API_KEY: 'ms-key',
+    })
+
+    await service.chat([{ role: 'user', content: 'hi' }], [])
+
+    const [firstUrl, firstInit] = fetchMock.mock.calls[0]
+    const [secondUrl, secondInit] = fetchMock.mock.calls[1]
+    expect(String(firstUrl)).toContain('api.coarena.example/v1/chat/completions')
+    expect(JSON.parse(String(firstInit.body)).model).toBe('coarena-chat')
+    expect(String(secondUrl)).toContain('api-inference.modelscope.cn/v1/chat/completions')
+    expect(JSON.parse(String(secondInit.body)).model).toBe('deepseek-ai/DeepSeek-V4.1-Flash-1017')
+    expect((secondInit as any).headers.Authorization).toBe('Bearer ms-key')
+  })
+
+  it('兼容式配置：fallback 可用独立的 base url / model', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ error: { message: 'quota exceeded' } }, 429))
+      .mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: 'ok' } }] }))
+
+    const service = makeService({
+      LLM_PROVIDER: 'openai',
+      LLM_BASE_URL: 'https://api.coarena.example/v1',
+      LLM_MODEL: 'coarena-chat',
+      LLM_API_KEY: 'c-key',
+      LLM_FALLBACK_BASE_URL: 'https://api-inference.modelscope.cn/v1',
+      LLM_FALLBACK_MODEL: 'deepseek-ai/DeepSeek-V4.1-Flash-1017',
+      LLM_API_KEY_FALLBACK: 'ms-key',
+    })
+
+    await service.chat([{ role: 'user', content: 'hi' }], [])
+    expect(String(fetchMock.mock.calls[1][0])).toContain('modelscope.cn')
+  })
+
+  it('编号式优先于兼容式，且忽略没有 key 的段', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(jsonResponse({ error: { message: 'insufficient balance' } }, 429))
+      .mockResolvedValueOnce(jsonResponse({ choices: [{ message: { content: 'ok' } }] }))
+
+    const service = makeService({
+      LLM_PROVIDER: 'openai',
+      LLM_BASE_URL: 'https://should-be-ignored.example/v1',
+      LLM_API_KEY: 'legacy-key',
+      LLM_1_BASE_URL: 'https://api.coarena.example/v1',
+      LLM_1_MODEL: 'coarena-chat',
+      LLM_1_API_KEY: 'c-key',
+      LLM_2_BASE_URL: 'https://api-inference.modelscope.cn/v1',
+      LLM_2_MODEL: 'deepseek-chat',
+      LLM_3_BASE_URL: 'https://third.example/v1',
+      LLM_3_MODEL: 'third-model',
+      LLM_3_API_KEY: 'third-key',
+    })
+
+    await service.chat([{ role: 'user', content: 'hi' }], [])
+    expect(String(fetchMock.mock.calls[0][0])).toContain('api.coarena.example')
+    expect(String(fetchMock.mock.calls[1][0])).toContain('third.example')
+  })
+
   it('没有配置 fallback 时沿用原行为（直接抛错）', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
       jsonResponse({ error: { message: 'insufficient balance' } }, 429),
