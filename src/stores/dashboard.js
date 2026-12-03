@@ -37,7 +37,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const error = ref('')
   const remote = isRemote
 
-  async function load(range = 'week') {
+  async function load(range = 'week', options = {}) {
     if (!isRemote) {
       data.value = buildMock(range)
       return data.value
@@ -46,7 +46,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
     loading.value = true
     error.value = ''
     try {
-      data.value = await fetchDashboard(range)
+      data.value = await fetchDashboard(range, options)
       return data.value
     } catch (nextError) {
       error.value = nextError.message

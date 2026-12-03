@@ -1,9 +1,10 @@
 <script setup>
 import * as echarts from 'echarts/core'
-import { LineChart } from 'echarts/charts'
+import { BarChart, LineChart } from 'echarts/charts'
 import {
   GridComponent,
   LegendComponent,
+  MarkAreaComponent,
   TooltipComponent,
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -11,7 +12,9 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 echarts.use([
   LineChart,
+  BarChart,
   GridComponent,
+  MarkAreaComponent,
   TooltipComponent,
   LegendComponent,
   CanvasRenderer,
