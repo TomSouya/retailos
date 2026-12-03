@@ -397,7 +397,19 @@ export class AnalyticsService {
       days: number
     },
     period: Period,
+    costBySku: Map<string, number> = new Map(),
   ) {
+    // 每个桶同时给出销售额与毛利额：两者同量纲，前端可叠在同一根轴上，不必引入双 Y 轴
+    const summarize = (orders: SalesOrderEntity[]) => {
+      const sales = round(
+        orders.reduce((sum, order) => sum + this.net(order), 0),
+      )
+      return {
+        sales,
+        grossProfit: round(sales - this.periodCogs(orders, costBySku)),
+      }
+    }
+
     if (period.granularity === 'month') {
       // 自然年：按 12 个月分桶，空月份补 0
       const year = period.start.getFullYear()
@@ -405,46 +417,48 @@ export class AnalyticsService {
         { length: 12 },
         (_, index) => `${year}-${pad(index + 1)}`,
       )
+      const buckets = labels.map((_, index) =>
+        summarize(
+          ctx.current.filter((order) => order.createdAt.getMonth() === index),
+        ),
+      )
       return {
         labels,
-        sales: labels.map((_, index) =>
-          round(
-            ctx.current
-              .filter((order) => order.createdAt.getMonth() === index)
-              .reduce((sum, order) => sum + this.net(order), 0),
-          ),
-        ),
+        sales: buckets.map((bucket) => bucket.sales),
+        grossProfit: buckets.map((bucket) => bucket.grossProfit),
       }
     }
 
     if (period.granularity === 'hour') {
       const hours = Array.from({ length: 14 }, (_, index) => 8 + index)
+      const buckets = hours.map((hour) =>
+        summarize(
+          ctx.current.filter((order) => order.createdAt.getHours() === hour),
+        ),
+      )
       return {
         labels: hours.map((hour) => `${pad(hour)}:00`),
-        sales: hours.map((hour) =>
-          round(
-            ctx.current
-              .filter((order) => order.createdAt.getHours() === hour)
-              .reduce((sum, order) => sum + this.net(order), 0),
-          ),
-        ),
+        sales: buckets.map((bucket) => bucket.sales),
+        grossProfit: buckets.map((bucket) => bucket.grossProfit),
       }
     }
 
     const labels: string[] = []
-    const sales: number[] = []
+    const buckets: Array<{ sales: number; grossProfit: number }> = []
     for (let index = 0; index < ctx.days; index += 1) {
       const day = addDays(ctx.currentStart, index)
       labels.push(formatDay(day))
-      sales.push(
-        round(
-          ctx.current
-            .filter((order) => dayKey(order.createdAt) === dayKey(day))
-            .reduce((sum, order) => sum + this.net(order), 0),
+      buckets.push(
+        summarize(
+          ctx.current.filter((order) => dayKey(order.createdAt) === dayKey(day)),
         ),
       )
     }
-    return { labels, sales }
+    return {
+      labels,
+      sales: buckets.map((bucket) => bucket.sales),
+      grossProfit: buckets.map((bucket) => bucket.grossProfit),
+    }
   }
 
   async dashboard(
@@ -634,7 +648,7 @@ export class AnalyticsService {
         unitsSold,
         unitsStock,
       },
-      trend: this.trendBuckets(ctx, period),
+      trend: this.trendBuckets(ctx, period, costBySku),
       ranking: ranking.slice(0, 6).map((row, index) => ({
         rank: index + 1,
         id: row.id,
@@ -708,8 +722,12 @@ export class AnalyticsService {
   ) {
     const period = this.resolvePeriod(input)
     const ctx = await this.collect(actor, period, input.storeId)
+    const products = await this.productsRepository.find()
+    const costBySku = new Map(
+      products.map((product) => [product.id, Number(product.costPrice || 0)]),
+    )
     return {
-      ...this.trendBuckets(ctx, period),
+      ...this.trendBuckets(ctx, period, costBySku),
       scope: input.storeId
         ? ctx.stores[0]?.name || '门店'
         : actor.scope,
