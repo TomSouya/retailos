@@ -31,3 +31,8 @@ scrape_configs:
         target_label: instance
       - target_label: __address__
         replacement: 127.0.0.1:9115 # blackbox_exporter 地址
+
+  # Redis 自身健康度：redis_exporter 暴露 redis_up，用于「零流量也能发现 Redis 挂了」
+  - job_name: redis
+    static_configs:
+      - targets: ['127.0.0.1:19121']

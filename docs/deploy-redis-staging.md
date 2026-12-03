@@ -20,13 +20,14 @@
 
 ```bash
 docker run -d --name retailos-redis -p 16379:6379 redis:7-alpine \
-  redis-server --save '' --appendonly no
+  redis-server --save '' --appendonly no --maxmemory 256mb --maxmemory-policy noeviction
 docker exec retailos-redis redis-cli ping     # 期望 PONG
 ```
 
 参数说明：
 
 - `--save ''` 与 `--appendonly no`：限流计数是短生命周期数据，不需要持久化，关掉可省 IO；
+- `--maxmemory 256mb --maxmemory-policy noeviction`：见 1.3，**必须写在启动参数里**；
 - 宿主机端口用 `16379` 而不是 6379，避免和机器上其他 Redis 冲突。
 
 ### 1.2 方式二：docker compose（与 server 同栈）
@@ -40,14 +41,19 @@ docker compose exec redis redis-cli ping
 
 ### 1.3 内存策略（重要）
 
-限流键默认 **无持久化、短 TTL**，但仍建议限制内存，避免异常增长：
+限流键默认 **无持久化、短 TTL**，但仍建议限制内存，避免异常增长。
+
+**必须写在启动参数里**（见 1.1 的 `--maxmemory 256mb --maxmemory-policy noeviction`）。
+`CONFIG SET` 是运行时配置，**容器重启后会丢**（实测：`docker restart` 后 `maxmemory` 回到 `0`），
+只适合临时救急：
 
 ```bash
-docker exec retailos-redis redis-cli config set maxmemory 256mb
-docker exec retailos-redis redis-cli config set maxmemory-policy noeviction
+docker exec retailos-redis redis-cli config set maxmemory 256mb   # 临时生效，重启即失效
+docker exec retailos-redis redis-cli config get maxmemory         # 确认当前值，0 表示无限制
 ```
 
 不要用 `allkeys-lru`：限流计数被优先淘汰会导致「配额提前重置」，等于放大配额。
+`noeviction` 下内存打满会拒绝写入，服务端限流层会记 `redis_errors_total` 并降级，是可观测的失败方式。
 
 ### 1.4 接入服务
 
@@ -92,6 +98,39 @@ docker exec retailos-redis redis-cli get "retailos:ratelimit:<ip>:GET"   # 计�
 - 降级后每 **30 秒**重试一次，Redis 恢复后自动切回共享计数，无需重启；
 - 降级期间指标 `retailos_rate_limit_fallback_active = 1`，`retailos_rate_limit_redis_errors_total` 累加；
 - 对应告警：`RetailOSRateLimitFallback`（5 分钟）与 `RetailOSRateLimitRedisErrors`（10 分钟 >3 次）。
+
+### 1.7 redis_exporter（消灭「零流量盲区」）
+
+上面两条告警都由**业务请求**驱动，没有流量时指标不刷新，Redis 挂了也不会报。补一个主动探测的
+`redis_exporter` 来兜底。
+
+```bash
+docker run -d --name retailos-redis-exporter \
+  -p 19121:9121 \
+  --add-host=host.docker.internal:host-gateway \
+  -e REDIS_ADDR=redis://host.docker.internal:16379 \
+  oliver006/redis_exporter:latest
+```
+
+要点：
+
+- `REDIS_ADDR` 用 `host.docker.internal:16379`，因为 Redis 是宿主机端口映射，exporter 在另一个容器里；
+- 端口 `19121` 对应 `deploy/prometheus.example.yml` 的 `job_name: redis` target；
+- 不需要额外配置，暴露的 `redis_up`（1/0）就是存活信号。
+
+验证：
+
+```bash
+curl -s http://127.0.0.1:19121/metrics | grep -E '^redis_up |^redis_connected_clients|^redis_memory_used_bytes'
+# 期望：redis_up 1，connected_clients 为正整数
+```
+
+停止/启动（演练用）：
+
+```bash
+docker stop retailos-redis            # 期望 redis_up 变 0，1 分钟后触发 RetailOSRedisDown
+docker start retailos-redis           # 期望 redis_up 回 1，告警自动恢复
+```
 
 ---
 
@@ -162,15 +201,23 @@ docker exec -u root retailos-staging bash -c "
 | SSH 登录报 `System is booting up` | 容器内 `/run/nologin` 存在 | `docker exec retailos-staging rm -f /run/nologin` |
 | 日志 `Stream isn't writeable and enableOfflineQueue options is false` | ioredis 首条命令早于连接建立 | 保留 `enableOfflineQueue: true`（当前实现已开） |
 | 多实例限流仍各算各的 | 未设 `REDIS_URL` 或 Redis 连不上 | 看 `X-RateLimit-Store` 与 `rate_limit_fallback_active` |
+| `config get maxmemory` 返回 `0` | 用了 `CONFIG SET` 而非启动参数 | 按 1.1 重建容器，把 `--maxmemory` 写进 `docker run` / compose |
 | 会员手机号显示 `[解密失败]` | 服务进程的 `PII_ENCRYPTION_KEY` 与库内密文不匹配 | 用同一个 key 与 `PII_ENCRYPTION_OLD_KEYS` 重启服务 |
 | staging 数据被开发操作污染 | 两个环境还指向同一个库 | 按第 2 节拆库 |
 
 ## 4. 与告警的对接
 
-| 告警 | 表达式 | 含义 |
-| --- | --- | --- |
-| `RetailOSRateLimitFallback` | `retailos_rate_limit_fallback_active == 1` for 5m | 限流已降级，多实例配额会被放大 |
-| `RetailOSRateLimitRedisErrors` | `increase(retailos_rate_limit_redis_errors_total[10m]) > 3` | 限流层持续访问 Redis 失败 |
+| 告警 | 表达式 | 驱动方式 | 含义 |
+| --- | --- | --- | --- |
+| `RetailOSRateLimitFallback` | `retailos_rate_limit_fallback_active == 1` for 5m | 请求 | 限流已降级，多实例配额会被放大 |
+| `RetailOSRateLimitRedisErrors` | `increase(retailos_rate_limit_redis_errors_total[10m]) > 3` | 请求 | 限流层持续访问 Redis 失败 |
+| `RetailOSRedisDown` | `redis_up == 0` for 1m | 主动探测 | Redis 不可达，零流量也能发现 |
+| `RetailOSRedisExporterDown` | `up{job="redis"} == 0` for 2m | 主动探测 | exporter 自身失效，`redis_up` 会变过期值 |
+| `RetailOSRedisNoMemoryLimit` | `redis_config_maxmemory == 0` for 10m | 主动探测 | 内存上限丢了（`CONFIG SET` 重启失效） |
 
-指标是**请求驱动**的：没有流量时不会刷新。若需要「无流量也能发现 Redis 挂了」，再加一条由 Redis 自身暴露的
-`redis_up`（redis_exporter）或 `up{job="redis"}` 判断即可。
+两层的分工：**请求驱动**的指标告诉你「服务端实际受到了什么影响」，**主动探测**的指标告诉你
+「依赖本身是否还活着」。前者零流量时静默，后者不依赖流量，互为补位。
+
+若只有 exporter 挂掉而 Redis 正常，`RetailOSRedisExporterDown` 会先响——不要忽略，因为此时
+`redis_up` 停止更新，`RetailOSRedisDown` 已经失效了。
+
