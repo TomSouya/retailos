@@ -11,7 +11,9 @@ export class AnalyticsController {
   async dashboard(
     @Req() request: any,
     @Query('range') range?: string,
+    @Query('month') month?: string,
+    @Query('year') year?: string,
   ) {
-    return this.analytics.dashboard(request.actor, range)
+    return this.analytics.dashboard(request.actor, range, { month, year })
   }
 }

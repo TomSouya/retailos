@@ -287,6 +287,19 @@ export class AnalyticsService {
     return stores.filter((store) => store.region === actor.region)
   }
 
+  /** 当前权限范围内最早一笔订单的日期（无数据返回 null） */
+  private async dataStart(actor: Actor) {
+    const stores = await this.scopedStores(actor)
+    if (!stores.length) return null
+    const earliest = await this.ordersRepository.findOne({
+      where: { storeId: In(stores.map((store) => store.id)) },
+      order: { createdAt: 'ASC' },
+    })
+    if (!earliest) return null
+    const date = earliest.createdAt
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+  }
+
   private async collect(
     actor: Actor,
     period: Period,
@@ -434,9 +447,13 @@ export class AnalyticsService {
     return { labels, sales }
   }
 
-  async dashboard(actor: Actor, rangeInput?: string) {
+  async dashboard(
+    actor: Actor,
+    rangeInput?: string,
+    options: { month?: string; year?: string } = {},
+  ) {
     const range = this.normalizeRange(rangeInput)
-    const period = this.resolvePeriod({ range })
+    const period = this.resolvePeriod({ range, ...options })
     const ctx = await this.collect(actor, period)
     const current = this.metrics(ctx.current)
     const previous = this.metrics(ctx.previous)
@@ -581,8 +598,17 @@ export class AnalyticsService {
     const maxProductSales = productRows[0]?.sales || 0
 
     return {
-      range,
-      rangeLabel: RANGE_LABELS[range],
+      range: period.key,
+      rangeLabel: period.label,
+      period: {
+        key: period.key,
+        label: period.label,
+        granularity: period.granularity,
+        start: `${period.start.getFullYear()}-${pad(period.start.getMonth() + 1)}-${pad(period.start.getDate())}`,
+        days: period.days,
+      },
+      // 数据的实际起点：年视图有 9 个空桶，必须告诉前端从哪个月开始才有记录
+      dataStart: await this.dataStart(actor),
       updatedAt: formatDateTime(new Date()),
       kpis: {
         sales: current.sales,

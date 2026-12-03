@@ -38,6 +38,9 @@ const ranges = [
 ]
 
 const range = ref('week')
+// day = 跟随 range 的日/小时粒度；month = 自然年按月（12 桶）
+const grain = ref('day')
+const currentYear = new Date().getFullYear()
 const lastUpdated = ref(new Date())
 const exporting = ref(false)
 
@@ -83,6 +86,23 @@ const efficiency = computed(() => {
   ]
 })
 const storePulseItems = computed(() => dashboard.data?.storePulse || [])
+const period = computed(() => dashboard.data?.period || null)
+const dataStart = computed(() => dashboard.data?.dataStart || '')
+const isMonthly = computed(() => period.value?.granularity === 'month')
+const leadingEmptyMonths = computed(() => {
+  if (!isMonthly.value) return 0
+  const values = trend.value.sales || []
+  let count = 0
+  for (const value of values) {
+    if (Number(value) > 0) break
+    count += 1
+  }
+  return count
+})
+
+const deltaHint = computed(() => (isMonthly.value ? '较去年同期' : '较上一周期'))
+
+
 const rangeLabel = computed(
   () => ranges.find((item) => item.value === range.value)?.label || '本周',
 )
@@ -105,16 +125,26 @@ const insight = computed(() => {
   return '当前范围暂无异常，经营指标平稳。'
 })
 
+function loadOptions() {
+  return grain.value === 'month' ? { year: String(currentYear) } : {}
+}
+
 async function loadDashboard() {
   try {
-    await dashboard.load(range.value)
+    await dashboard.load(range.value, loadOptions())
+    lastUpdated.value = new Date()
   } catch (error) {
     ElMessage.error(`经营数据加载失败：${error.message}`)
   }
 }
 
 onMounted(loadDashboard)
-watch(range, loadDashboard)
+
+watch(range, () => {
+  if (grain.value === 'month') return
+  loadDashboard()
+})
+watch(grain, loadDashboard)
 
 const kpiCards = computed(() => {
   const current = kpis.value
@@ -123,7 +153,7 @@ const kpiCards = computed(() => {
       label: '销售额',
       value: formatCurrency(current.sales),
       delta: formatDelta(current.salesDelta),
-      hint: '较上一周期',
+      hint: deltaHint.value,
       tone: 'accent',
       spark: trend.value.sales,
     },
@@ -165,7 +195,81 @@ function deltaClass(value) {
   return String(value || '').trim().startsWith('-') ? 'is-down' : 'is-up'
 }
 
-const chartOption = computed(() => ({
+const chartOption = computed(() => {
+  const monthly = isMonthly.value
+  const values = trend.value.sales || []
+  const labels = trend.value.labels || []
+  const axisLabel = monthly
+    ? {
+        color: '#6b7483',
+        fontSize: 10,
+        // 2026-10 -> 10月上图更紧凑
+        formatter: (value) => `${Number(String(value).slice(5))}月`,
+      }
+    : { color: '#6b7483', fontSize: 10 }
+
+  if (monthly) {
+    return {
+      color: ['#2b4edb'],
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        backgroundColor: '#0b0f17',
+        borderWidth: 0,
+        padding: [8, 10],
+        textStyle: { color: '#f5f7fa', fontSize: 11 },
+        valueFormatter: (value) => formatCurrency(value),
+      },
+      grid: { left: 4, right: 24, top: 16, bottom: 0, containLabel: true },
+      xAxis: {
+        type: 'category',
+        data: labels,
+        axisLine: { lineStyle: { color: '#e3e7ed' } },
+        axisTick: { show: false },
+        axisLabel,
+      },
+      yAxis: {
+        type: 'value',
+        splitLine: { lineStyle: { color: '#eef1f5', type: 'dashed' } },
+        axisLabel: {
+          color: '#6b7483',
+          fontSize: 10,
+          formatter: (value) => formatCompact(value),
+        },
+      },
+      series: [
+        {
+          name: '销售额',
+          type: 'bar',
+          barMaxWidth: 26,
+          data: values.map((value) => ({
+            value,
+            itemStyle: { color: '#2b4edb', borderRadius: [3, 3, 0, 0] },
+          })),
+          // 零值柱高度为 0，看不见；用灰底区域标注「无数据」区间才不误导
+          markArea:
+            leadingEmptyMonths.value > 0
+              ? {
+                  silent: true,
+                  itemStyle: { color: 'rgba(107, 116, 131, 0.07)' },
+                  label: {
+                    show: true,
+                    position: 'insideTop',
+                    color: '#8a93a2',
+                    fontSize: 10,
+                    formatter: '无销售记录',
+                  },
+                  data: [
+                    [{ xAxis: labels[0] }, { xAxis: labels[leadingEmptyMonths.value - 1] }],
+                  ],
+                }
+              : undefined,
+        },
+      ],
+    }
+  }
+
+  return {
   color: ['#2b4edb'],
   tooltip: {
     trigger: 'axis',
@@ -206,11 +310,12 @@ const chartOption = computed(() => ({
       areaStyle: { color: 'rgba(43, 78, 219, 0.08)' },
     },
   ],
-}))
+  }
+})
 
 async function refresh() {
   try {
-    await dashboard.load(range.value)
+    await dashboard.load(range.value, loadOptions())
     lastUpdated.value = new Date()
     ElMessage.success('经营数据已刷新')
   } catch (error) {
@@ -252,7 +357,7 @@ function askAgent(text) {
       </div>
 
       <div class="page-head-actions">
-        <el-radio-group v-model="range" size="small">
+        <el-radio-group v-model="range" size="small" :disabled="isMonthly">
           <el-radio-button
             v-for="item in ranges"
             :key="item.value"
@@ -304,7 +409,7 @@ function askAgent(text) {
         </div>
         <strong class="metric-value">{{ kpiCards[0].value }}</strong>
         <div class="metric-foot">
-          <span class="metric-hint">较上一周期</span>
+          <span class="metric-hint">{{ deltaHint }}</span>
           <div class="metric-spark" aria-hidden="true">
             <span
               v-for="(height, index) in sparkBars"
@@ -349,13 +454,27 @@ function askAgent(text) {
         <div class="card-head">
           <div>
             <h3 class="card-title">销售趋势</h3>
-            <p class="card-subtitle">销售额 · 按{{ rangeLabel }}聚合</p>
+            <p class="card-subtitle">
+              销售额 · 按{{ isMonthly ? '自然月' : rangeLabel }}聚合
+            </p>
           </div>
-          <span class="pill">{{ rangeLabel }}</span>
+          <div class="trend-switch">
+            <el-radio-group v-model="grain" size="small">
+              <el-radio-button value="day">按日</el-radio-button>
+              <el-radio-button value="month">按月</el-radio-button>
+            </el-radio-group>
+          </div>
         </div>
         <div class="card-body chart-body">
           <BaseChart :option="chartOption" height="264px" />
         </div>
+        <p v-if="isMonthly" class="chart-note">
+          全年按月汇总。
+          <template v-if="dataStart">
+            权限范围内最早记录为 {{ dataStart }}，此前 {{ leadingEmptyMonths }} 个月无销售记录（图中灰色区域），不是业务为零。
+          </template>
+          <template v-else>当前范围没有任何销售记录。</template>
+        </p>
       </section>
 
       <section class="card anomaly-card">
@@ -465,6 +584,18 @@ function askAgent(text) {
 </template>
 
 <style scoped>
+.trend-switch {
+  flex: none;
+}
+
+.chart-note {
+  margin: 0;
+  padding: 0 18px 14px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 .dashboard-page {
   animation: rise-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }

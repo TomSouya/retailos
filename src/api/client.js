@@ -355,9 +355,9 @@ export async function updateMember(id, payload) {
   return parseResponse(response)
 }
 
-export async function fetchDashboard(range = 'week') {
+export async function fetchDashboard(range = 'week', options = {}) {
   const response = await fetch(
-    `${API_BASE_URL}/api/dashboard${queryString({ range })}`,
+    `${API_BASE_URL}/api/dashboard${queryString({ range, ...options })}`,
     { headers: authHeaders() },
   )
   return parseResponse(response)
