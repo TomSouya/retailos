@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { STORES } from '../domain/data'
-import { recordLlmUsage } from '../common/metrics'
+import { recordLlmKeySwitch, recordLlmUsage } from '../common/metrics'
 
 export interface LlmToolCall {
   id: string
@@ -60,8 +60,42 @@ export class LlmService {
     return this.config.get<string>('LLM_PROVIDER', 'rule')
   }
 
+  /**
+   * 按顺序排列的 key：LLM_API_KEY 优先，LLM_API_KEY_FALLBACK 支持逗号分隔多段。
+   * 免费额度按天计，第一段耗尽后切第二段，进程内粘住不再反复试探。
+   */
+  private get apiKeys(): string[] {
+    const primary = String(this.config.get<string>('LLM_API_KEY', '') || '').trim()
+    const fallback = String(this.config.get<string>('LLM_API_KEY_FALLBACK', '') || '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+    return [primary, ...fallback].filter(Boolean)
+  }
+
+  private keyIndex = 0
+
   private get apiKey() {
-    return this.config.get<string>('LLM_API_KEY', '')
+    return this.apiKeys[this.keyIndex] || ''
+  }
+
+  /** 额度耗尽、余额不足、key 失效都属于「换一段 key 可能就好」 */
+  private switchable(status: number, detail: string) {
+    if ([401, 402, 403, 429].includes(status)) return true
+    return /insufficient|quota|balance|rate limit|exceeded|限流|额度/i.test(detail)
+  }
+
+  /** 切到下一段 key；没有更多可用 key 时返回 false */
+  private advanceKey() {
+    const keys = this.apiKeys
+    if (this.keyIndex + 1 >= keys.length) return false
+    this.keyIndex += 1
+    recordLlmKeySwitch(this.keyIndex)
+    // 只打 key 下标，不打印 key 本身
+    console.warn(
+      `llm_key_switch index=${this.keyIndex} reason=quota_or_auth total=${keys.length}`,
+    )
+    return true
   }
 
   private get baseUrl() {
@@ -76,7 +110,7 @@ export class LlmService {
 
   get enabled() {
     if (this.provider === 'rule') return false
-    return this.provider === 'stub' || Boolean(this.apiKey)
+    return this.provider === 'stub' || this.apiKeys.length > 0
   }
 
   get mode() {
@@ -93,26 +127,35 @@ export class LlmService {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 60000)
     try {
-      const response = await fetch(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: this.model,
-          messages,
-          tools,
-          tool_choice: 'auto',
-          temperature: 0.2,
-        }),
-        signal: controller.signal,
-      })
-      if (!response.ok) {
-        const detail = await response.text()
+      let response: Response | null = null
+      for (let attempt = 0; attempt < Math.max(1, this.apiKeys.length); attempt++) {
+        const res = await fetch(`${this.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: this.model,
+            messages,
+            tools,
+            tool_choice: 'auto',
+            temperature: 0.2,
+          }),
+          signal: controller.signal,
+        })
+        if (res.ok) {
+          response = res
+          break
+        }
+        const detail = await res.text()
+        if (this.switchable(res.status, detail) && this.advanceKey()) continue
         throw new Error(
-          `模型调用失败（${response.status}）：${detail.slice(0, 160)}`,
+          `模型调用失败（${res.status}）：${detail.slice(0, 160)}`,
         )
+      }
+      if (!response) {
+        throw new Error('模型调用失败：所有 LLM_API_KEY 均已耗尽或被拒绝')
       }
 
       const data = await response.json()
@@ -146,29 +189,39 @@ export class LlmService {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 90000)
     try {
-      const response = await fetch(`${this.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: this.model,
-          messages,
-          tools,
-          tool_choice: 'auto',
-          temperature: 0.2,
-          stream: true,
-          // 让 OpenAI 兼容 Provider 在最后一个 chunk 回传 usage，用于成本核算
-          stream_options: { include_usage: true },
-        }),
-        signal: controller.signal,
-      })
-      if (!response.ok) {
-        const detail = await response.text()
+      let response: Response | null = null
+      for (let attempt = 0; attempt < Math.max(1, this.apiKeys.length); attempt++) {
+        const res = await fetch(`${this.baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: this.model,
+            messages,
+            tools,
+            tool_choice: 'auto',
+            temperature: 0.2,
+            stream: true,
+            // 让 OpenAI 兼容 Provider 在最后一个 chunk 回传 usage，用于成本核算
+            stream_options: { include_usage: true },
+          }),
+          signal: controller.signal,
+        })
+        if (res.ok) {
+          response = res
+          break
+        }
+        const detail = await res.text()
+        // 走到这里说明还没有任何 delta 发给前端，换 key 重试是安全的
+        if (this.switchable(res.status, detail) && this.advanceKey()) continue
         throw new Error(
-          `模型调用失败（${response.status}）：${detail.slice(0, 160)}`,
+          `模型调用失败（${res.status}）：${detail.slice(0, 160)}`,
         )
+      }
+      if (!response) {
+        throw new Error('模型调用失败：所有 LLM_API_KEY 均已耗尽或被拒绝')
       }
 
       const reader = response.body?.getReader()
