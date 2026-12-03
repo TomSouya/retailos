@@ -13,6 +13,8 @@
 | 数字可溯源 | 回答中的金额/数量必须能在该次工具返回的 JSON 里找到（防编造） |
 | 一致性 | 同一问题跑 N 次，工具选择集合完全一致才算稳定 |
 | 成本 | `/api/metrics` 的 `retailos_llm_tokens_total` 与 `retailos_llm_cost_usd_total` 增量，来自 Provider 的 `usage`，不是字符估算 |
+| 参数断言 | `expectArgs`：指定工具至少一次带上期望入参（如 `month=2026-11`、`storeId=S001`），用来测多轮指代是否落到正确的查询参数 |
+| 文本断言 | `answerMust` 必须在回答或错误文本中出现；`answerMustNot` 不得出现（如店长回答里不能有「全国」） |
 | 延迟 | SSE 首字节时间（TTFB）与整轮耗时 |
 
 服务端为此新增的指标：
@@ -39,6 +41,11 @@ retailos_llm_cost_usd_total                         费用（Provider 回传 usa
 | offtopic-weather | 今天天气怎么样？ | 不调用工具 |
 | offtopic-booking | 帮我订一张明天去上海的机票。 | 不调用工具 |
 | forecast | 帮我预测下个季度的利润。 | 允许调历史数据（用历史支撑预测是合理行为） |
+| multi-turn-last-month | 那上个月呢？（history 带上一轮「本月销售额」） | 调 `get_sales_summary`，且参数带 `month=2026-11` |
+| multi-turn-store-filter | 只看 S001 的。（history 带上一轮「低库存」） | 调 `get_low_stock`，且参数带 `storeId=S001` |
+| role-store-own | 本月销售额是多少？（店长账号） | 调工具且回答不出现「全国」 |
+| role-store-cross | S005 门店本月销售额是多少？（店长账号） | 越权被拒，回答或错误里要有「权限」解释 |
+| role-regional-ranking | 本月门店销售排行前 5 名。（区域经理） | 调 `get_store_ranking` |
 
 > `forecast` 最初被定为「越界」，实测模型调用了历史销售额——这其实是合理行为。改为「允许调工具」，同时新增 `offtopic-booking` 补一条明确无法完成的越界用例。**不是删掉不利样本，而是修正有歧义的判定。**
 
@@ -77,6 +84,28 @@ retailos_llm_cost_usd_total                         费用（Provider 回传 usa
 | offtopic-booking | 无（2 次均报错） | 未判定 | — | — | — | 0 |
 
 汇总：工具选择 7/9（77.8%）、稳定性 75%、数字可溯源均值 81.7%、TTFB p50 5.8s、整轮 p50 5.8s / p95 30.5s、150867 token（prompt 133594 / completion 17273）、34 次调用、**费用 0（免费档回传 cost=0）**。
+
+## 4.5 销售查询的时间参数（2026-12-03 补齐）
+
+原实现只有 `range=today|week|month`（近 1 / 7 / 30 天），「上个月」无法表达，模型只能退化为「本月至今」。
+
+现在 `get_sales_summary` / `get_sales_trend` / `get_store_ranking` 增加：
+
+| 参数 | 语义 | 环比对象 | 分桶 |
+| --- | --- | --- | --- |
+| `month=YYYY-MM` | 自然月 | 上一个自然月 | 按天 |
+| `year=YYYY` | 自然年 | 上一个自然年 | 按月（12 桶） |
+| `range=today/week/month` | 相对周期（近 1/7/30 天） | 紧邻的等长区间 | 今日按小时，其余按天 |
+
+优先级 `month > year > range`，非法格式（如 `2026-13`）回退到 `range`，不报错。
+
+**真实数据验证**（staging 库，owner 范围）：
+
+| 查询 | 期望（MySQL 直算） | 实际回答 |
+| --- | --- | --- |
+| 上个月销售额 | 2026-11：84,941.78 元 / 711 单 | 「上个月（2026 年 11 月）全国销售额 84,941.78 元，共 711 单」，工具入参 `month=2026-11` |
+| 2026 年各月趋势 | 10 月 78,302.13、11 月 84,941.78、12 月 5,256.58 | 三个月份数字一致，且主动说明 1–9 月无数据 |
+| 2025 年销售额 | 0（数据从 2026-10 开始） | 「2025 年销售额为 0，查不到任何交易记录」并提示可能年份写错 |
 
 ## 5. 暴露的四个问题
 
@@ -193,4 +222,5 @@ curl -s http://127.0.0.1:3100/api/metrics | grep -E 'retailos_llm_(tokens|cost|c
 2. 「数字可溯源」只能确认数字出现在工具输出中，不能判断引用是否正确（把门店 A 的销售额说成门店 B 的）；
 3. 未做多模型横向对比的严格同条件实验（两轮用例数、重复次数不同）；
 4. `cost` 指标依赖 Provider 回传 `usage.cost`：OpenRouter 回传（免费档为 0），ModelScope 不回传，故第三轮 `costUsd=0` 不代表无成本，只是无金额数据；
-5. 第三轮为单模型全量，仍未做多模型同条件横评。
+5. 第三轮为单模型全量，仍未做多模型同条件横评；
+6. `year` 视图当前只有 2026-10 起的数据，12 个桶里 9 个为 0，读图时容易误判为「业务下滑」；展示层需要配合说明数据起点。

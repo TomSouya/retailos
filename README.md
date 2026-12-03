@@ -131,7 +131,7 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:3100 npm run dev
 | `node scripts/load-test.mjs --scenario all` | 容量基线压测：订单分页 / 库存 / 驾驶舱 / Agent SSE，输出 RPS 与 p50/p95/p99 |
 | `node scripts/lb.mjs --upstreams ...` | 轮询负载均衡（验证用，不缓冲 SSE、带 `X-LB-Upstream` 与 `/__lb/stats`） |
 | `node scripts/dual-replica-drill.mjs --phase lb\|quota` | 双副本演练：流量分摊、SSE 不缓冲、指标可合并、并发下共享配额是否精确 |
-| `node scripts/model-eval.mjs --repeat 3` | 真实模型量化评测：工具选择准确率、越界、数字可溯源、延迟、token 成本 |
+| `node scripts/model-eval.mjs --repeat 3` | 真实模型量化评测（17 条）：工具选择、越界、多轮指代、角色越权、数字可溯源、延迟、token 成本 |
 | `node scripts/alert-drill.mjs` | 告警演练：按 `deploy/alerts.example.yml` 阈值判断慢请求与前端错误是否应触发 |
 | `bash scripts/deploy-drill.sh` | 发布/回滚演练：沙箱内验证健康检查门禁、失败自动回滚、`rollback.sh` 恢复上一版 |
 | `node scripts/verify-mobile-sticky.mjs` | 移动端宽表首列固定验证（`NEGATIVE_CONTROL=1` 作为负向对照） |
@@ -218,6 +218,8 @@ LLM_API_KEY_FALLBACK=           # 第二段（支持逗号分隔多段）
 第一段返回 401/402/403/429 或错误里含 quota/balance/额度 时，自动切到下一段并重试（切之前还没向前端发过任何内容，重试安全）。
 切换是**进程内粘性**的，不会在两段之间反复试探；可观测指标：`retailos_llm_key_switches_total`、`retailos_llm_active_key_index`，日志 `llm_key_switch`。
 工具调用走 OpenAI 的 `tools` / `tool_calls` 协议，不支持该协议的模型会退化为纯文本回答。
+
+销售类工具（`get_sales_summary` / `get_sales_trend` / `get_store_ranking`）支持三种时间口径：`range=today|week|month`（近 1/7/30 天）、`month=YYYY-MM`（自然月，按天分桶）、`year=YYYY`（自然年，按月分桶），优先级 `month > year > range`。
 
 成本可观测：请求体带 `stream_options.include_usage`，服务端把 Provider 回传的用量累加到
 `retailos_llm_calls_total` 与 `retailos_llm_tokens_total{kind="prompt|completion"}`，

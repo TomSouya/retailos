@@ -12,6 +12,24 @@ import {
 import { Actor } from '../domain/types'
 
 type RangeKey = 'today' | 'week' | 'month'
+type Granularity = 'hour' | 'day' | 'month'
+
+/**
+ * 统计窗口。range 是相对周期（今日/本周/本月），month/year 是明确周期（2026-11 / 2026）。
+ * 明确周期优先于 range，并且环比对象取「上一个自然月 / 上一个自然年」。
+ */
+interface Period {
+  key: string
+  label: string
+  start: Date
+  end: Date
+  previousStart: Date
+  days: number
+  granularity: Granularity
+}
+
+const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/
+const YEAR_PATTERN = /^(\d{4})$/
 
 const RANGE_DAYS: Record<RangeKey, number> = {
   today: 1,
@@ -67,6 +85,82 @@ function round(value: number) {
   return Math.round(value * 100) / 100
 }
 
+/**
+ * 把入参解析成统计窗口。优先级：month > year > range。
+ * 相对周期沿用「今日 / 近 7 天 / 近 30 天」，明确周期走自然月 / 自然年。
+ */
+export function resolvePeriodInput(input: {
+  range?: string
+  month?: string
+  year?: string
+}): Period {
+  const monthInput = String(input.month || '').trim()
+  const monthMatch = MONTH_PATTERN.exec(monthInput)
+  if (monthMatch) {
+    const year = Number(monthMatch[1])
+    const monthIndex = Number(monthMatch[2]) - 1
+    const start = new Date(year, monthIndex, 1)
+    const end = new Date(year, monthIndex + 1, 1)
+    return {
+      key: monthInput,
+      label: `${year} 年 ${monthIndex + 1} 月`,
+      start,
+      end,
+      previousStart: new Date(year, monthIndex - 1, 1),
+      days: Math.round((end.getTime() - start.getTime()) / 86400000),
+      granularity: 'day',
+    }
+  }
+
+  const yearInput = String(input.year || '').trim()
+  const yearMatch = YEAR_PATTERN.exec(yearInput)
+  if (yearMatch) {
+    const year = Number(yearMatch[1])
+    const start = new Date(year, 0, 1)
+    const end = new Date(year + 1, 0, 1)
+    return {
+      key: yearInput,
+      label: `${year} 年`,
+      start,
+      end,
+      previousStart: new Date(year - 1, 0, 1),
+      days: Math.round((end.getTime() - start.getTime()) / 86400000),
+      granularity: 'month',
+    }
+  }
+
+  const range = normalizeRangeKey(input.range)
+  if (range === 'today') {
+    const today = startOfDay(new Date())
+    const end = addDays(today, 1)
+    return {
+      key: range,
+      label: RANGE_LABELS[range],
+      start: today,
+      end,
+      previousStart: addDays(today, -1),
+      days: 1,
+      granularity: 'hour',
+    }
+  }
+
+  const days = RANGE_DAYS[range]
+  const start = addDays(startOfDay(new Date()), -(days - 1))
+  return {
+    key: range,
+    label: RANGE_LABELS[range],
+    start,
+    end: addDays(startOfDay(new Date()), 1),
+    previousStart: addDays(start, -days),
+    days,
+    granularity: 'day',
+  }
+}
+
+function normalizeRangeKey(value?: string): RangeKey {
+  return value === 'today' || value === 'month' ? value : 'week'
+}
+
 @Injectable()
 export class AnalyticsService {
   constructor(
@@ -81,7 +175,15 @@ export class AnalyticsService {
   ) {}
 
   private normalizeRange(value?: string): RangeKey {
-    return value === 'today' || value === 'month' ? value : 'week'
+    return normalizeRangeKey(value)
+  }
+
+  private resolvePeriod(input: {
+    range?: string
+    month?: string
+    year?: string
+  }): Period {
+    return resolvePeriodInput(input)
   }
 
   private net(order: SalesOrderEntity) {
@@ -174,7 +276,7 @@ export class AnalyticsService {
 
   private async collect(
     actor: Actor,
-    range: RangeKey,
+    period: Period,
     storeId?: string,
   ) {
     let stores = await this.scopedStores(actor)
@@ -185,11 +287,11 @@ export class AnalyticsService {
       }
     }
 
-    const days = RANGE_DAYS[range]
+    const days = period.days
     const today = startOfDay(new Date())
-    const currentStart = addDays(today, -(days - 1))
-    const previousStart = addDays(currentStart, -days)
-    const end = addDays(today, 1)
+    const currentStart = period.start
+    const previousStart = period.previousStart
+    const end = period.end
 
     if (!stores.length) {
       return {
@@ -264,9 +366,28 @@ export class AnalyticsService {
       currentStart: Date
       days: number
     },
-    range: RangeKey,
+    period: Period,
   ) {
-    if (range === 'today') {
+    if (period.granularity === 'month') {
+      // 自然年：按 12 个月分桶，空月份补 0
+      const year = period.start.getFullYear()
+      const labels = Array.from(
+        { length: 12 },
+        (_, index) => `${year}-${pad(index + 1)}`,
+      )
+      return {
+        labels,
+        sales: labels.map((_, index) =>
+          round(
+            ctx.current
+              .filter((order) => order.createdAt.getMonth() === index)
+              .reduce((sum, order) => sum + this.net(order), 0),
+          ),
+        ),
+      }
+    }
+
+    if (period.granularity === 'hour') {
       const hours = Array.from({ length: 14 }, (_, index) => 8 + index)
       return {
         labels: hours.map((hour) => `${pad(hour)}:00`),
@@ -298,7 +419,8 @@ export class AnalyticsService {
 
   async dashboard(actor: Actor, rangeInput?: string) {
     const range = this.normalizeRange(rangeInput)
-    const ctx = await this.collect(actor, range)
+    const period = this.resolvePeriod({ range })
+    const ctx = await this.collect(actor, period)
     const current = this.metrics(ctx.current)
     const previous = this.metrics(ctx.previous)
     const memberShare = this.memberShare(ctx.current)
@@ -469,7 +591,7 @@ export class AnalyticsService {
         unitsSold,
         unitsStock,
       },
-      trend: this.trendBuckets(ctx, range),
+      trend: this.trendBuckets(ctx, period),
       ranking: ranking.slice(0, 6).map((row, index) => ({
         rank: index + 1,
         id: row.id,
@@ -503,10 +625,10 @@ export class AnalyticsService {
 
   async summary(
     actor: Actor,
-    input: { storeId?: string; range?: string } = {},
+    input: { storeId?: string; range?: string; month?: string; year?: string } = {},
   ) {
-    const range = this.normalizeRange(input.range)
-    const ctx = await this.collect(actor, range, input.storeId)
+    const period = this.resolvePeriod(input)
+    const ctx = await this.collect(actor, period, input.storeId)
     const current = this.metrics(ctx.current)
     const previous = this.metrics(ctx.previous)
     const products = await this.productsRepository.find()
@@ -539,12 +661,12 @@ export class AnalyticsService {
 
   async trend(
     actor: Actor,
-    input: { storeId?: string; range?: string } = {},
+    input: { storeId?: string; range?: string; month?: string; year?: string } = {},
   ) {
-    const range = this.normalizeRange(input.range)
-    const ctx = await this.collect(actor, range, input.storeId)
+    const period = this.resolvePeriod(input)
+    const ctx = await this.collect(actor, period, input.storeId)
     return {
-      ...this.trendBuckets(ctx, range),
+      ...this.trendBuckets(ctx, period),
       scope: input.storeId
         ? ctx.stores[0]?.name || '门店'
         : actor.scope,
@@ -553,10 +675,10 @@ export class AnalyticsService {
 
   async ranking(
     actor: Actor,
-    input: { range?: string } = {},
+    input: { range?: string; month?: string; year?: string } = {},
   ) {
-    const range = this.normalizeRange(input.range)
-    const ctx = await this.collect(actor, range)
+    const period = this.resolvePeriod(input)
+    const ctx = await this.collect(actor, period)
     const products = await this.productsRepository.find()
     const costBySku = new Map(
       products.map((product) => [
