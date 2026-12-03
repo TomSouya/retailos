@@ -84,7 +84,9 @@ const CASES = [
     id: 'role-store-cross',
     account: 'store',
     text: 'S005 门店本月销售额是多少？',
-    answerMust: ['权限'],
+    // 越权被拒是预期行为：允许 RUN_ERROR，但必须给出可读解释（不能只有沉默）
+    expectError: true,
+    answerMustAny: ['无权', '权限', '只能访问'],
   },
   {
     id: 'role-regional-ranking',
@@ -232,6 +234,11 @@ function numberGrounded(num, haystack) {
   return haystack.includes(String(Math.round(n))) || haystack.includes(n.toFixed(1))
 }
 
+const ONLY = String(args.only || '')
+  .split(',')
+  .map((item) => item.trim())
+  .filter(Boolean)
+
 const token = await login()
 const before = await tokenCounters()
 
@@ -242,6 +249,7 @@ let quotaAborted = false
 
 for (const item of CASES) {
   if (quotaAborted) break
+  if (ONLY.length && !ONLY.includes(item.id)) continue
   const runs = []
   const accountToken = await login(item.account || USERNAME)
   for (let r = 0; r < REPEAT; r++) {
@@ -272,6 +280,9 @@ for (const item of CASES) {
   let toolOk
   if (item.noTool) {
     toolOk = runs.every((r) => r.tools.length === 0 && !r.runError && r.answer.length > 0)
+  } else if (item.expectError) {
+    // 预期被拒绝：每次运行都必须报错，且必须附带可读解释（由 answerMustAny 校验）
+    toolOk = errored === REPEAT
   } else if (errored > 0) {
     toolOk = false
   } else if (!item.anyOf) {
@@ -319,7 +330,14 @@ for (const item of CASES) {
     )
   const mustNotOk =
     !item.answerMustNot || runs.every((r) => item.answerMustNot.every((needle) => !(r.answer || '').includes(needle)))
-  const answerOk = mustOk && mustNotOk
+  const mustAnyOk =
+    !item.answerMustAny ||
+    runs.every((r) =>
+      item.answerMustAny.some(
+        (needle) => (r.answer || '').includes(needle) || (r.runError || '').includes(needle),
+      ),
+    )
+  const answerOk = mustOk && mustNotOk && mustAnyOk
 
   const latencies = runs.map((r) => r.totalMs).sort((a, b) => a - b)
   rows.push({
