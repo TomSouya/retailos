@@ -95,7 +95,7 @@ retailos_llm_cost_usd_total                         费用（Provider 回传 usa
 | --- | --- | --- | --- |
 | `month=YYYY-MM` | 自然月 | 上一个自然月 | 按天 |
 | `year=YYYY` | 自然年 | 上一个自然年 | 按月（12 桶） |
-| `range=today/week/month` | 相对周期（近 1/7/30 天） | 紧邻的等长区间 | 今日按小时，其余按天 |
+| `range=today/week/month` | 自然周期至今（今日 / 本周一至今 / 本月 1 日至今） | 等长的上一周期（本月 1–3 日 vs 上月 1–3 日） | 今日按小时，其余按天 |
 
 优先级 `month > year > range`，非法格式（如 `2026-13`）回退到 `range`，不报错。
 

@@ -229,7 +229,7 @@ LLM_2_API_KEY=
 兼容旧写法：若没有任何 `LLM_N_*`，回退到 `LLM_BASE_URL`/`LLM_MODEL`/`LLM_API_KEY` + `LLM_API_KEY_FALLBACK`（多段共用 `LLM_FALLBACK_BASE_URL`/`LLM_FALLBACK_MODEL`）。
 工具调用走 OpenAI 的 `tools` / `tool_calls` 协议，不支持该协议的模型会退化为纯文本回答。
 
-销售类工具（`get_sales_summary` / `get_sales_trend` / `get_store_ranking`）支持三种时间口径：`range=today|week|month`（近 1/7/30 天）、`month=YYYY-MM`（自然月，按天分桶）、`year=YYYY`（自然年，按月分桶），优先级 `month > year > range`。
+销售类工具（`get_sales_summary` / `get_sales_trend` / `get_store_ranking`）支持三种时间口径：`range=today|week|month`（**自然周期至今**：今日 / 本周一至今 / 本月 1 日至今）、`month=YYYY-MM`（自然月，按天分桶）、`year=YYYY`（自然年，按月分桶），优先级 `month > year > range`。环比一律与「等长的上一周期」比较（本月 1–3 日 vs 上月 1–3 日）。
 
 成本可观测：请求体带 `stream_options.include_usage`，服务端把 Provider 回传的用量累加到
 `retailos_llm_calls_total` 与 `retailos_llm_tokens_total{kind="prompt|completion"}`，

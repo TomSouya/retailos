@@ -29,7 +29,8 @@ export const LLM_TOOLS = [
           range: {
             type: 'string',
             enum: ['today', 'week', 'month'],
-            description: '相对周期，默认 week；用户问「上个月」「去年」时改用 month/year',
+            description:
+              '自然周期至今：today=今日、week=本周一至今、month=本月 1 日至今，默认 week；问「上个月/去年」改用 month/year',
           },
           month: {
             type: 'string',
@@ -56,7 +57,7 @@ export const LLM_TOOLS = [
           range: {
             type: 'string',
             enum: ['today', 'week', 'month'],
-            description: '相对周期，默认 week',
+            description: '自然周期至今，默认 week',
           },
           month: { type: 'string', description: '明确月份 YYYY-MM，按日聚合' },
           year: { type: 'string', description: '明确年份 YYYY，按月聚合（12 个桶）' },
@@ -76,7 +77,7 @@ export const LLM_TOOLS = [
           range: {
             type: 'string',
             enum: ['today', 'week', 'month'],
-            description: '相对周期，默认 week',
+            description: '自然周期至今，默认 week',
           },
           month: { type: 'string', description: '明确月份 YYYY-MM，优先级高于 range' },
           year: { type: 'string', description: '明确年份 YYYY，优先级高于 range' },
@@ -380,7 +381,7 @@ export function systemPrompt(actor: Actor) {
     '你是 RetailOS 的经营助手，服务连锁零售门店的管理者。',
     `当前用户：${actor.name}（${actor.label}），数据范围：${actor.scope}。`,
     `今天是 ${todayInShanghai()}（Asia/Shanghai）。用户说「上个月」「最近 7 天」「这两天」「本月」等相对时间时，一律以此日期为基准换算，不要凭记忆推测。`,
-    '查询「某个月」用 month=YYYY-MM、「某一年」用 year=YYYY；「今日/本周/本月至今」用 range。month/year 优先于 range，不要两个都填。',
+    '查询「某个月」用 month=YYYY-MM、「某一年」用 year=YYYY；range 表示自然周期至今（今日 / 本周一至今 / 本月 1 日至今）。month/year 优先于 range，不要两个都填。',
     '规则：',
     '1. 涉及销售、毛利、毛利率、库存、库存周转、售罄率、商品、采购单、订单等事实数据时，必须先调用工具，禁止编造数字。',
     '2. 工具返回为空时如实说明，并给出可执行的下一步建议。',
