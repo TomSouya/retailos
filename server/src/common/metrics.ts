@@ -16,6 +16,8 @@ let rateLimitRedisErrors = 0
 let llmPromptTokens = 0
 let llmCompletionTokens = 0
 let llmCalls = 0
+// OpenRouter 等 Provider 在 usage 里直接给 cost（美元），拿不到就保持 0
+let llmCostUsd = 0
 
 const DURATION_BUCKETS_MS = [10, 25, 50, 100, 200, 400, 800, 1600, 3200, 6400]
 const bucketCounts = new Array(DURATION_BUCKETS_MS.length).fill(0)
@@ -71,10 +73,11 @@ export function recordRateLimitRedisError() {
   rateLimitRedisErrors += 1
 }
 
-export function recordLlmUsage(promptTokens: number, completionTokens: number) {
+export function recordLlmUsage(promptTokens: number, completionTokens: number, costUsd = 0) {
   llmCalls += 1
   if (Number.isFinite(promptTokens) && promptTokens > 0) llmPromptTokens += promptTokens
   if (Number.isFinite(completionTokens) && completionTokens > 0) llmCompletionTokens += completionTokens
+  if (Number.isFinite(costUsd) && costUsd > 0) llmCostUsd += costUsd
 }
 
 export function renderMetrics(
@@ -164,6 +167,9 @@ export function renderMetrics(
     '# TYPE retailos_llm_tokens_total counter',
     `retailos_llm_tokens_total{kind="prompt"} ${llmPromptTokens}`,
     `retailos_llm_tokens_total{kind="completion"} ${llmCompletionTokens}`,
+    '# HELP retailos_llm_cost_usd_total 模型调用费用（Provider 回传的 usage.cost，拿不到则恒为 0）',
+    '# TYPE retailos_llm_cost_usd_total counter',
+    `retailos_llm_cost_usd_total ${llmCostUsd}`,
   )
 
   lines.push(

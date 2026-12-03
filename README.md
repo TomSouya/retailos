@@ -196,6 +196,17 @@ LLM_API_KEY=
 ```
 
 两点注意：`LLM_BASE_URL` 要带 `/v1`（客户端会自行拼接 `/chat/completions`）；`LLM_PROVIDER` 只是标识，具体模型由 `LLM_MODEL` 决定。
+
+换 OpenRouter 只改这三行（注意是 `/api/v1`，不是 Claude Code 用的 `/api`）：
+
+```bash
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_MODEL=nvidia/nemotron-3.5-super-vl:free
+# 填你自己的 key，切勿提交真实值
+LLM_API_KEY=
+```
+
+OpenRouter 的 `:free` 模型有每日请求上限，且回传 `usage.cost = 0`；付费模型才会填 `retailos_llm_cost_usd_total`。
 工具调用走 OpenAI 的 `tools` / `tool_calls` 协议，不支持该协议的模型会退化为纯文本回答。
 
 成本可观测：请求体带 `stream_options.include_usage`，服务端把 Provider 回传的用量累加到
