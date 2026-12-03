@@ -458,7 +458,8 @@ function askAgent(text) {
               销售额 · 按{{ isMonthly ? '自然月' : rangeLabel }}聚合
             </p>
           </div>
-          <div class="trend-switch">
+          <div class="trend-actions">
+            <span class="pill">{{ rangeLabel }}</span>
             <el-radio-group v-model="grain" size="small">
               <el-radio-button value="day">按日</el-radio-button>
               <el-radio-button value="month">按月</el-radio-button>
@@ -584,8 +585,11 @@ function askAgent(text) {
 </template>
 
 <style scoped>
-.trend-switch {
+.trend-actions {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 8px;
 }
 
 .chart-note {
