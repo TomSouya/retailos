@@ -125,6 +125,15 @@ const insight = computed(() => {
   return '当前范围暂无异常，经营指标平稳。'
 })
 
+const maxRankingSales = computed(() =>
+  Math.max(...ranking.value.map((row) => Number(row.sales) || 0), 1),
+)
+
+function salesBarWidth(value) {
+  // 下限 2% 保证极小值也能看见，不至于与「无数据」混淆
+  return Math.max(((Number(value) || 0) / maxRankingSales.value) * 100, 2)
+}
+
 function loadOptions() {
   return grain.value === 'month' ? { year: String(currentYear) } : {}
 }
@@ -197,8 +206,13 @@ function deltaClass(value) {
 
 const chartOption = computed(() => {
   const monthly = isMonthly.value
-  const values = trend.value.sales || []
   const labels = trend.value.labels || []
+  const sales = trend.value.sales || []
+  const grossProfit = trend.value.grossProfit || []
+  // 毛利额与销售额同量纲，放同一根轴；拿不到毛利序列时只画销售额，不做假数据
+  const hasGrossProfit =
+    grossProfit.length === sales.length && grossProfit.some((value) => Number(value) !== 0)
+
   const axisLabel = monthly
     ? {
         color: '#6b7483',
@@ -208,108 +222,117 @@ const chartOption = computed(() => {
       }
     : { color: '#6b7483', fontSize: 10 }
 
-  if (monthly) {
-    return {
-      color: ['#2b4edb'],
-      tooltip: {
-        trigger: 'axis',
-        axisPointer: { type: 'shadow' },
-        backgroundColor: '#0b0f17',
-        borderWidth: 0,
-        padding: [8, 10],
-        textStyle: { color: '#f5f7fa', fontSize: 11 },
-        valueFormatter: (value) => formatCurrency(value),
-      },
-      grid: { left: 4, right: 24, top: 16, bottom: 0, containLabel: true },
-      xAxis: {
-        type: 'category',
-        data: labels,
-        axisLine: { lineStyle: { color: '#e3e7ed' } },
-        axisTick: { show: false },
-        axisLabel,
-      },
-      yAxis: {
-        type: 'value',
-        splitLine: { lineStyle: { color: '#eef1f5', type: 'dashed' } },
-        axisLabel: {
-          color: '#6b7483',
-          fontSize: 10,
-          formatter: (value) => formatCompact(value),
-        },
-      },
-      series: [
-        {
-          name: '销售额',
-          type: 'bar',
-          barMaxWidth: 26,
-          data: values.map((value) => ({
-            value,
-            itemStyle: { color: '#2b4edb', borderRadius: [3, 3, 0, 0] },
-          })),
-          // 零值柱高度为 0，看不见；用灰底区域标注「无数据」区间才不误导
-          markArea:
-            leadingEmptyMonths.value > 0
-              ? {
-                  silent: true,
-                  itemStyle: { color: 'rgba(107, 116, 131, 0.07)' },
-                  label: {
-                    show: true,
-                    position: 'insideTop',
-                    color: '#8a93a2',
-                    fontSize: 10,
-                    formatter: '无销售记录',
-                  },
-                  data: [
-                    [{ xAxis: labels[0] }, { xAxis: labels[leadingEmptyMonths.value - 1] }],
-                  ],
-                }
-              : undefined,
-        },
-      ],
-    }
-  }
+  const salesSeries = monthly
+    ? {
+        name: '销售额',
+        type: 'bar',
+        barMaxWidth: 14,
+        barGap: '30%',
+        data: sales.map((value) => ({
+          value,
+          itemStyle: { color: '#2b4edb', borderRadius: [3, 3, 0, 0] },
+        })),
+        // 零值柱高度为 0，看不见；用灰底区域标注「无数据」区间才不误导
+        markArea:
+          leadingEmptyMonths.value > 0
+            ? {
+                silent: true,
+                itemStyle: { color: 'rgba(107, 116, 131, 0.07)' },
+                label: {
+                  show: true,
+                  position: 'insideTop',
+                  color: '#8a93a2',
+                  fontSize: 10,
+                  formatter: '无销售记录',
+                },
+                data: [
+                  [{ xAxis: labels[0] }, { xAxis: labels[leadingEmptyMonths.value - 1] }],
+                ],
+              }
+            : undefined,
+      }
+    : {
+        name: '销售额',
+        type: 'line',
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 6,
+        data: sales,
+        lineStyle: { width: 2.2, color: '#2b4edb' },
+        itemStyle: { color: '#2b4edb', borderColor: '#ffffff', borderWidth: 2 },
+        areaStyle: { color: 'rgba(43, 78, 219, 0.08)' },
+      }
+
+  const profitBarSeries = hasGrossProfit
+    ? {
+        name: '毛利额',
+        type: 'bar',
+        barMaxWidth: 14,
+        barGap: '30%',
+        data: grossProfit.map((value) => ({
+          value,
+          itemStyle: { color: '#0b8a5f', borderRadius: [3, 3, 0, 0] },
+        })),
+      }
+    : null
+
+  const profitLineSeries = hasGrossProfit
+    ? {
+        name: '毛利额',
+        type: 'line',
+        smooth: true,
+        symbol: 'circle',
+        symbolSize: 5,
+        data: grossProfit,
+        lineStyle: { width: 2, color: '#0b8a5f' },
+        itemStyle: { color: '#0b8a5f', borderColor: '#ffffff', borderWidth: 2 },
+      }
+    : null
 
   return {
-  color: ['#2b4edb'],
-  tooltip: {
-    trigger: 'axis',
-    backgroundColor: '#0b0f17',
-    borderWidth: 0,
-    padding: [8, 10],
-    textStyle: { color: '#f5f7fa', fontSize: 11 },
-    valueFormatter: (value) => formatCurrency(value),
-  },
-  grid: { left: 4, right: 24, top: 16, bottom: 0, containLabel: true },
-  xAxis: {
-    type: 'category',
-    data: trend.value.labels,
-    boundaryGap: false,
-    axisLine: { lineStyle: { color: '#e3e7ed' } },
-    axisTick: { show: false },
-    axisLabel: { color: '#6b7483', fontSize: 10 },
-  },
-  yAxis: {
-    type: 'value',
-    splitLine: { lineStyle: { color: '#eef1f5', type: 'dashed' } },
-    axisLabel: {
-      color: '#6b7483',
-      fontSize: 10,
-      formatter: (value) => formatCompact(value),
+    color: ['#2b4edb', '#0b8a5f'],
+    legend: {
+      show: hasGrossProfit,
+      right: 0,
+      top: 0,
+      itemWidth: 10,
+      itemHeight: 10,
+      textStyle: { color: '#6b7483', fontSize: 11 },
     },
-  },
-  series: [
-    {
-      name: '销售额',
-      type: 'line',
-      data: trend.value.sales,
-      smooth: true,
-      symbol: 'circle',
-      symbolSize: 6,
-      lineStyle: { width: 2.2, color: '#2b4edb' },
-      itemStyle: { color: '#2b4edb', borderColor: '#ffffff', borderWidth: 2 },
-      areaStyle: { color: 'rgba(43, 78, 219, 0.08)' },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: monthly ? 'shadow' : 'line' },
+      backgroundColor: '#0b0f17',
+      borderWidth: 0,
+      padding: [8, 10],
+      textStyle: { color: '#f5f7fa', fontSize: 11 },
+      valueFormatter: (value) => formatCurrency(value),
     },
-  ],
+    grid: { left: 4, right: 24, top: 28, bottom: 0, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: labels,
+      boundaryGap: monthly,
+      axisLine: { lineStyle: { color: '#e3e7ed' } },
+      axisTick: { show: false },
+      axisLabel,
+    },
+    yAxis: {
+      type: 'value',
+      splitLine: { lineStyle: { color: '#eef1f5', type: 'dashed' } },
+      axisLabel: {
+        color: '#6b7483',
+        fontSize: 10,
+        formatter: (value) => formatCompact(value),
+      },
+    },
+    series: monthly
+      ? profitBarSeries
+        ? [salesSeries, profitBarSeries]
+        : [salesSeries]
+      : profitLineSeries
+        ? [salesSeries, profitLineSeries]
+        : [salesSeries],
   }
 })
 
@@ -527,9 +550,16 @@ function askAgent(text) {
             </el-table-column>
             <el-table-column prop="name" label="门店" min-width="96" />
             <el-table-column prop="region" label="区域" width="68" />
-            <el-table-column label="销售额" align="right" width="112">
+            <el-table-column label="销售额" align="right" min-width="132">
               <template #default="{ row }">
-                <span class="tabular">{{ formatCurrency(row.sales) }}</span>
+                <div class="bar-cell">
+                  <span
+                    class="bar-fill"
+                    :style="{ width: `${salesBarWidth(row.sales)}%` }"
+                    aria-hidden="true"
+                  ></span>
+                  <span class="tabular">{{ formatCurrency(row.sales) }}</span>
+                </div>
               </template>
             </el-table-column>
             <el-table-column label="环比" align="right" width="78">
@@ -585,6 +615,60 @@ function askAgent(text) {
 </template>
 
 <style scoped>
+.bar-cell {
+  position: relative;
+  display: flex;
+  min-height: 18px;
+  align-items: center;
+  justify-content: flex-end;
+  padding-left: 4px;
+}
+
+.bar-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 16px;
+  transform: translateY(-50%);
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    rgba(43, 78, 219, 0.14),
+    rgba(43, 78, 219, 0.04)
+  );
+}
+
+.bar-cell .tabular {
+  position: relative;
+}
+
+.bar-cell {
+  position: relative;
+  display: flex;
+  min-height: 18px;
+  align-items: center;
+  justify-content: flex-end;
+  padding-left: 4px;
+}
+
+.bar-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 16px;
+  transform: translateY(-50%);
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    rgba(43, 78, 219, 0.14),
+    rgba(43, 78, 219, 0.04)
+  );
+}
+
+.bar-cell .tabular {
+  position: relative;
+}
+
 .trend-actions {
   display: flex;
   flex: none;

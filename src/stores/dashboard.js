@@ -14,13 +14,22 @@ import {
 const isRemote = USE_REMOTE_API
 const RANGE_LABELS = { today: '今日', week: '本周', month: '本月' }
 
+function withGrossProfit(trend, ratio = 0.36) {
+  // mock 数据只维护销售额；毛利额按固定毛利率派生，保持图例完整
+  if (!trend?.sales?.length || trend.grossProfit) return trend
+  return {
+    ...trend,
+    grossProfit: trend.sales.map((value) => Math.round(Number(value) * ratio)),
+  }
+}
+
 function buildMock(range) {
   return {
     range,
     rangeLabel: RANGE_LABELS[range] || '本周',
     updatedAt: '',
     kpis: kpiByRange[range],
-    trend: trendByRange[range],
+    trend: withGrossProfit(trendByRange[range]),
     ranking: [...mockStores]
       .sort((a, b) => b.sales - a.sales)
       .slice(0, 6)

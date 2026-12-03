@@ -67,10 +67,14 @@ try {
       const inputs = [...document.querySelectorAll('.page-head-actions .el-radio-button input')]
       return inputs.length > 0 && inputs.every((input) => input.disabled)
     })(),
+    legend: document.querySelector('.trend-card canvas') ? 'canvas' : '',
+    barFills: document.querySelectorAll('.ranking-card .bar-fill').length,
+    // 图例文本画在 canvas 上，改用 title 属性/序列名不可行，这里用 canvas 存在 + 内嵌条数量间接校验
   }))
   assert(/按.+聚合/.test(dayState.subtitle || ''), '按日视图应显示聚合口径副标题')
   assert(!dayState.note, '按日视图不应出现数据起点说明')
   assert(!dayState.rangeDisabled, '按日视图时间范围切换应可用')
+  assert(dayState.barFills >= 3, `门店排行应内嵌横向条，实际 ${dayState.barFills} 条`)
 
   // ---- 按月视图（自然年）----
   await clickByText(page, '.trend-card .el-radio-button__inner', '按月')
