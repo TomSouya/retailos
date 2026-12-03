@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { STORES } from '../domain/data'
+import { recordLlmUsage } from '../common/metrics'
 
 export interface LlmToolCall {
   id: string
@@ -8,9 +9,16 @@ export interface LlmToolCall {
   arguments: Record<string, any>
 }
 
+export interface LlmUsage {
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+}
+
 export interface LlmReply {
   content: string
   toolCalls: LlmToolCall[]
+  usage?: LlmUsage
 }
 
 export interface LlmMessage {
@@ -150,6 +158,8 @@ export class LlmService {
           tool_choice: 'auto',
           temperature: 0.2,
           stream: true,
+          // 让 OpenAI 兼容 Provider 在最后一个 chunk 回传 usage，用于成本核算
+          stream_options: { include_usage: true },
         }),
         signal: controller.signal,
       })
@@ -166,6 +176,7 @@ export class LlmService {
       const decoder = new TextDecoder()
       let buffer = ''
       let content = ''
+      let usage: LlmUsage | undefined
       const toolCalls = new Map<
         number,
         { id: string; name: string; arguments: string }
@@ -189,6 +200,14 @@ export class LlmService {
             data = JSON.parse(payload)
           } catch {
             continue
+          }
+
+          if (data.usage) {
+            usage = {
+              promptTokens: Number(data.usage.prompt_tokens) || 0,
+              completionTokens: Number(data.usage.completion_tokens) || 0,
+              totalTokens: Number(data.usage.total_tokens) || 0,
+            }
           }
 
           const delta = data.choices?.[0]?.delta || {}
@@ -215,6 +234,8 @@ export class LlmService {
         }
       }
 
+      if (usage) recordLlmUsage(usage.promptTokens, usage.completionTokens)
+
       return {
         content,
         toolCalls: [...toolCalls.values()]
@@ -224,6 +245,7 @@ export class LlmService {
             arguments: safeJson(call.arguments),
           }))
           .filter((call) => Boolean(call.name)),
+        usage,
       }
     } finally {
       clearTimeout(timer)
