@@ -129,6 +129,8 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:3100 npm run dev
 | `node scripts/security-probe-logic.mjs` | 业务逻辑探针：导出作用域与脱敏、审批门店范围、鉴权先于存在性、分页边界、CSV 公式转义 |
 | `node scripts/baseline-scan.mjs --web ... --api ...` | HTTP 安全基线：安全头、版本泄露、source map、敏感文件、目录列举、HTTP 方法、未授权、缓存、错误页、CORS、前端密钥（12 项） |
 | `node scripts/load-test.mjs --scenario all` | 容量基线压测：订单分页 / 库存 / 驾驶舱 / Agent SSE，输出 RPS 与 p50/p95/p99 |
+| `node scripts/lb.mjs --upstreams ...` | 轮询负载均衡（验证用，不缓冲 SSE、带 `X-LB-Upstream` 与 `/__lb/stats`） |
+| `node scripts/dual-replica-drill.mjs --phase lb\|quota` | 双副本演练：流量分摊、SSE 不缓冲、指标可合并、并发下共享配额是否精确 |
 | `node scripts/alert-drill.mjs` | 告警演练：按 `deploy/alerts.example.yml` 阈值判断慢请求与前端错误是否应触发 |
 | `bash scripts/deploy-drill.sh` | 发布/回滚演练：沙箱内验证健康检查门禁、失败自动回滚、`rollback.sh` 恢复上一版 |
 | `node scripts/verify-mobile-sticky.mjs` | 移动端宽表首列固定验证（`NEGATIVE_CONTROL=1` 作为负向对照） |
@@ -229,6 +231,8 @@ LLM_API_KEY=
 - 各环境使用独立数据库（开发 `retailos`、准 staging `retailos_staging`），避免测试互相污染。
 
 详细的 Redis 与 staging 独立库部署步骤见 `docs/deploy-redis-staging.md`。
+
+实测数据与解读见 `docs/lb-dual-replica.md`（双副本 + 负载均衡压测，2026-12-03）：订单分页在并发 40 下吞吐 68 → 87.6 RPS（+29%），p95 798 → 929ms（+16%），说明瓶颈已转移到共享 MySQL；并发 400 时共享配额仍精确等于单窗口上限。负载均衡生产配置见 `deploy/nginx-lb.example.conf`（SSE 必须 `proxy_buffering off`）。
 
 ### 监控与告警
 
