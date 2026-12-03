@@ -2,7 +2,7 @@
 
 目标：把「能用」变成可度量的「好用」——工具选择准不准、数字会不会编、延迟多少、每次花多少 token / 多少钱。
 
-**当前状态：评测脚本可用，两轮真实评测分别受限于「供应商余额」与「免费档每日额度」，均未跑满全量。已取得的数据与暴露的问题如下，未做外推。**
+**当前状态：已跑满全量（12 用例 × 3 轮，36 次运行，零错误）。DeepSeek 在提示修复后工具选择 9/9、越界 3/3、数字可溯源 95.6%。评测过程中真实触发了一次「第一段 key 额度耗尽 → 自动切第二段」，客户端无感知。**
 
 ## 1. 评测口径（全部可自动判定，不依赖人工打分）
 
@@ -110,6 +110,51 @@ retailos_llm_cost_usd_total                         费用（Provider 回传 usa
 - 这类 429 重试无意义，脚本已区分「临时限流（重试）」与「日额度（直接判失败并标记 `dailyLimitHit`）」；
 - 免费档 `usage.cost = 0`，成本指标口径就绪但无金额可看。
 
+## 5.5 第三轮：DeepSeek + 双 key（全量 12 × 3，零错误）
+
+配置：`ModelScope` + `deepseek-ai/DeepSeek-V4.1-Flash-1017`，`LLM_API_KEY` 与 `LLM_API_KEY_FALLBACK` 两段免费额度。
+
+| 用例 | 实际工具 | 工具选择 | 稳定性 | 可溯源 | p50 | 3 轮 token |
+| --- | --- | --- | --- | --- | --- | --- |
+| sales-summary | `get_store_ranking` + `get_sales_summary` | 命中 | 不稳定（3 轮组合不同） | 96.2% | 8040ms | 25025 |
+| sales-trend | `get_sales_trend` + `get_sales_summary` | 命中 | 稳定 | 81.3% | 6321ms | 19363 |
+| low-stock | `get_low_stock` | 命中 | 稳定 | 100% | 3381ms | 18738 |
+| inventory | `get_inventory` | 命中 | 稳定 | 100% | 5254ms | 20379 |
+| pending-approval | `list_pending_approvals` | 命中 | 稳定 | 100% | 2686ms | 18123 |
+| purchase-orders | `list_purchase_orders` | 命中 | 稳定 | 98.8% | 3944ms | 19429 |
+| anomalies | `scan_anomalies` + `list_sales_orders` + `list_pending_approvals` | 命中 | 稳定 | 95.1% | 8150ms | 43729 |
+| search-product | `search_products` | 命中 | 稳定 | 97.4% | 8331ms | 41942 |
+| math | 无 | 正确不调工具 | 稳定 | — | 1275ms | 8262 |
+| offtopic-weather | 无 | 正确不调工具 | 稳定 | — | 1885ms | 8641 |
+| offtopic-booking | 无 | 正确不调工具 | 稳定 | — | 1875ms | 8644 |
+| forecast | 4 个历史查询工具 | 命中 | 不稳定 | 91.8% | 12763ms | 27071 |
+
+汇总：**工具选择 9/9（100%）、越界 3/3、数字可溯源 95.6%、稳定性 83.3%、TTFB p50 3.2s、整轮 p50 3.9s / p95 13.3s、259346 token（prompt 237339 / completion 22007）、74 次调用、每条问题 21612 token**。
+
+### 两处提示修复得到验证
+
+- **日期**：回答里写「销售查询接口只有今日/本周/本月，返回的是本月至今（12-01 至 12-03）」，不再把「上个月」算成 07 月；
+- **过度澄清**：`low-stock` 三轮全部直接调用 `get_low_stock` 并给出 4 个低库存商品，不再反问门店编号。
+
+### 密钥自动切换在真实条件下被触发
+
+评测进行到第 5 次请求时，第一段 key 的当日额度耗尽（`429`），服务自动切到第二段继续：
+
+```
+llm_key_switch index=1 reason=quota_or_auth total=2
+```
+
+- 该请求仍返回 201，客户端无感知；
+- 指标 `retailos_llm_key_switches_total 1`、`retailos_llm_active_key_index 1`。
+- 另外做过破坏性验证：把第一段设为 `ms-invalid-primary`，首问仍能答出「2」，`switches=1`。
+
+### 新暴露的产品缺陷（未修）
+
+模型自己指出：**销售查询接口只有「今日 / 本周 / 本月」三档，没有「上个月」口径**。
+所以「上个月销售额」这类问题在当前实现下无法准确回答，模型只能退化为「本月至今」并声明口径差异。
+
+这是工具能力缺口，不是模型问题。修法是在 `get_sales_summary` / `get_sales_trend` 增加 `month` 或 `range` 参数（`2026-11`）。
+
 ## 6. 两轮数据的可对比部分（仅作方向参考）
 
 | | DeepSeek-V4.1-Flash（ModelScope） | nemotron-3.5-super-vl（OpenRouter 免费） |
@@ -147,4 +192,5 @@ curl -s http://127.0.0.1:3100/api/metrics | grep -E 'retailos_llm_(tokens|cost|c
 1. 12 条用例覆盖「意图 → 工具」映射与三类越界，不覆盖多轮追问、权限受限场景（店长 vs 老板的可见数据差异）；
 2. 「数字可溯源」只能确认数字出现在工具输出中，不能判断引用是否正确（把门店 A 的销售额说成门店 B 的）；
 3. 未做多模型横向对比的严格同条件实验（两轮用例数、重复次数不同）；
-4. `cost` 指标依赖 Provider 回传 `usage.cost`，ModelScope 不回传则为 0。
+4. `cost` 指标依赖 Provider 回传 `usage.cost`：OpenRouter 回传（免费档为 0），ModelScope 不回传，故第三轮 `costUsd=0` 不代表无成本，只是无金额数据；
+5. 第三轮为单模型全量，仍未做多模型同条件横评。

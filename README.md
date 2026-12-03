@@ -207,6 +207,16 @@ LLM_API_KEY=
 ```
 
 OpenRouter 的 `:free` 模型有每日请求上限，且回传 `usage.cost = 0`；付费模型才会填 `retailos_llm_cost_usd_total`。
+
+免费额度按天计，用完要等次日，因此支持多段 key 自动兜底：
+
+```bash
+LLM_API_KEY=                    # 第一段
+LLM_API_KEY_FALLBACK=           # 第二段（支持逗号分隔多段）
+```
+
+第一段返回 401/402/403/429 或错误里含 quota/balance/额度 时，自动切到下一段并重试（切之前还没向前端发过任何内容，重试安全）。
+切换是**进程内粘性**的，不会在两段之间反复试探；可观测指标：`retailos_llm_key_switches_total`、`retailos_llm_active_key_index`，日志 `llm_key_switch`。
 工具调用走 OpenAI 的 `tools` / `tool_calls` 协议，不支持该协议的模型会退化为纯文本回答。
 
 成本可观测：请求体带 `stream_options.include_usage`，服务端把 Provider 回传的用量累加到
