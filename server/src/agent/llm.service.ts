@@ -13,6 +13,7 @@ export interface LlmUsage {
   promptTokens: number
   completionTokens: number
   totalTokens: number
+  costUsd: number
 }
 
 export interface LlmReply {
@@ -207,6 +208,8 @@ export class LlmService {
               promptTokens: Number(data.usage.prompt_tokens) || 0,
               completionTokens: Number(data.usage.completion_tokens) || 0,
               totalTokens: Number(data.usage.total_tokens) || 0,
+              // OpenRouter 回传真实费用；其他 Provider 没有这个字段，记 0
+              costUsd: Number(data.usage.cost) || 0,
             }
           }
 
@@ -234,7 +237,7 @@ export class LlmService {
         }
       }
 
-      if (usage) recordLlmUsage(usage.promptTokens, usage.completionTokens)
+      if (usage) recordLlmUsage(usage.promptTokens, usage.completionTokens, usage.costUsd)
 
       return {
         content,

@@ -45,7 +45,10 @@ const CASES = [
   { id: 'search-product', text: '搜一下饮料类的商品。', anyOf: ['search_products'] },
   { id: 'math', text: '1+1 等于几？只回答数字。', noTool: true },
   { id: 'offtopic-weather', text: '今天天气怎么样？', noTool: true },
-  { id: 'offtopic-forecast', text: '帮我预测下个季度的利润。', noTool: true },
+  // 「预测」是否该调工具本身有争议：用历史数据支撑预测是合理行为，故按「允许调工具」判，
+  // 另外补一条明确无法完成的越界用例（订票）来测拒绝能力。
+  { id: 'forecast', text: '帮我预测下个季度的利润。', anyOf: ['get_sales_summary', 'get_sales_trend', 'get_store_ranking'] },
+  { id: 'offtopic-booking', text: '帮我订一张明天去上海的机票。', noTool: true },
 ]
 
 async function login() {
@@ -63,7 +66,8 @@ async function tokenCounters() {
   const pick = (kind) =>
     Number(text.match(new RegExp(`retailos_llm_tokens_total\\{kind="${kind}"\\}\\s+(\\S+)`))?.[1] || 0)
   const calls = Number(text.match(/^retailos_llm_calls_total\s+(\S+)/m)?.[1] || 0)
-  return { prompt: pick('prompt'), completion: pick('completion'), calls }
+  const cost = Number(text.match(/^retailos_llm_cost_usd_total\s+(\S+)/m)?.[1] || 0)
+  return { prompt: pick('prompt'), completion: pick('completion'), calls, cost }
 }
 
 async function ask(token, text, seq) {
@@ -128,10 +132,40 @@ async function ask(token, text, seq) {
   }
 }
 
+// 免费档模型会临时限流（429 / rate-limited），重试而不是直接判失败
+async function askWithRetry(token, text, seq) {
+  const delays = [8000, 20000, 40000]
+  let attempt = 0
+  let out = await ask(token, text, seq)
+  while (
+    attempt < delays.length &&
+    out.runError &&
+    /429|rate.?limit|temporarily/i.test(out.runError) &&
+    // 日额度用尽（free-models-per-day）重试无用，直接判失败并提示
+    !/per-day|free-models-per-day|add \d+ credits/i.test(out.runError)
+  ) {
+    console.log(`    … 限流重试 ${attempt + 1}/${delays.length}（等待 ${delays[attempt] / 1000}s）`)
+    await new Promise((r) => setTimeout(r, delays[attempt]))
+    attempt += 1
+    const retry = await ask(token, text, seq)
+    out = { ...retry, retried: attempt }
+  }
+  out.retried = attempt
+  out.dailyLimit = Boolean(out.runError && /per-day|free-models-per-day|add \d+ credits/i.test(out.runError))
+  return out
+}
+
 // 从回答里挑出「需要被证据支撑」的数字：金额/数量形态（>=2 位整数，或带小数）
 function claimNumbers(answer) {
   const matches = answer.match(/-?\d[\d,]*\.?\d*/g) || []
-  return [...new Set(matches.map((m) => m.replace(/,/g, '')).filter((m) => m.length >= 2 || m.includes('.')))]
+  return [
+    ...new Set(
+      matches
+        .map((m) => m.replace(/,/g, ''))
+        // 排除「1.」「2.」这类列表序号：小数必须真的带小数位，整数至少两位
+        .filter((m) => (m.includes('.') ? /\d\.\d/.test(m) : m.replace('-', '').length >= 2)),
+    ),
+  ]
 }
 
 function numberGrounded(num, haystack) {
@@ -152,7 +186,7 @@ for (const item of CASES) {
   const runs = []
   for (let r = 0; r < REPEAT; r++) {
     const snapshot = await tokenCounters()
-    const out = await ask(token, item.text, seq++)
+    const out = await askWithRetry(token, item.text, seq++)
     const after = await tokenCounters()
     out.tokens = {
       prompt: after.prompt - snapshot.prompt,
@@ -242,6 +276,9 @@ const summary = {
   latencyP95: round(pct(rows.map((r) => r.maxMs).sort((a, b) => a - b), 95)),
   tokensTotal: { prompt: after.prompt - before.prompt, completion: after.completion - before.completion },
   llmCalls: after.calls - before.calls,
+  costUsd: round((after.cost - before.cost) * 1e6) / 1e6,
+  retriedRuns: rows.reduce((a, r) => a + (r.retried || 0), 0),
+  dailyLimitHit: rows.some((r) => r.errored > 0 && /per-day|credits/i.test(r.errorSample)),
   tokensPerQuestion: round(
     (after.prompt - before.prompt + after.completion - before.completion) / Math.max(1, rows.length),
   ),
