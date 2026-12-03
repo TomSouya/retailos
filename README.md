@@ -131,6 +131,7 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:3100 npm run dev
 | `node scripts/load-test.mjs --scenario all` | 容量基线压测：订单分页 / 库存 / 驾驶舱 / Agent SSE，输出 RPS 与 p50/p95/p99 |
 | `node scripts/lb.mjs --upstreams ...` | 轮询负载均衡（验证用，不缓冲 SSE、带 `X-LB-Upstream` 与 `/__lb/stats`） |
 | `node scripts/dual-replica-drill.mjs --phase lb\|quota` | 双副本演练：流量分摊、SSE 不缓冲、指标可合并、并发下共享配额是否精确 |
+| `node scripts/model-eval.mjs --repeat 3` | 真实模型量化评测：工具选择准确率、越界、数字可溯源、延迟、token 成本 |
 | `node scripts/alert-drill.mjs` | 告警演练：按 `deploy/alerts.example.yml` 阈值判断慢请求与前端错误是否应触发 |
 | `bash scripts/deploy-drill.sh` | 发布/回滚演练：沙箱内验证健康检查门禁、失败自动回滚、`rollback.sh` 恢复上一版 |
 | `node scripts/verify-mobile-sticky.mjs` | 移动端宽表首列固定验证（`NEGATIVE_CONTROL=1` 作为负向对照） |
@@ -196,6 +197,10 @@ LLM_API_KEY=
 
 两点注意：`LLM_BASE_URL` 要带 `/v1`（客户端会自行拼接 `/chat/completions`）；`LLM_PROVIDER` 只是标识，具体模型由 `LLM_MODEL` 决定。
 工具调用走 OpenAI 的 `tools` / `tool_calls` 协议，不支持该协议的模型会退化为纯文本回答。
+
+成本可观测：请求体带 `stream_options.include_usage`，服务端把 Provider 回传的用量累加到
+`retailos_llm_calls_total` 与 `retailos_llm_tokens_total{kind="prompt|completion"}`，
+可直接按实例统计花费；量化评测口径与已取得的数据见 `docs/model-eval.md`。
 
 ## 可观测性
 

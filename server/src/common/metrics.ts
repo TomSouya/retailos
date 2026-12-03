@@ -12,6 +12,11 @@ const clientErrorCounters = new Map<string, number>()
 let rateLimitFallbackActive = 0
 let rateLimitRedisErrors = 0
 
+// LLM 用量：Provider 在 include_usage 下回传，用于量化真实模型的成本与调用次数
+let llmPromptTokens = 0
+let llmCompletionTokens = 0
+let llmCalls = 0
+
 const DURATION_BUCKETS_MS = [10, 25, 50, 100, 200, 400, 800, 1600, 3200, 6400]
 const bucketCounts = new Array(DURATION_BUCKETS_MS.length).fill(0)
 let durationSecondsSum = 0
@@ -64,6 +69,12 @@ export function setRateLimitStore(store: 'redis' | 'memory') {
 
 export function recordRateLimitRedisError() {
   rateLimitRedisErrors += 1
+}
+
+export function recordLlmUsage(promptTokens: number, completionTokens: number) {
+  llmCalls += 1
+  if (Number.isFinite(promptTokens) && promptTokens > 0) llmPromptTokens += promptTokens
+  if (Number.isFinite(completionTokens) && completionTokens > 0) llmCompletionTokens += completionTokens
 }
 
 export function renderMetrics(
@@ -143,6 +154,16 @@ export function renderMetrics(
     '# HELP retailos_rate_limit_redis_errors_total 限流访问 Redis 失败次数',
     '# TYPE retailos_rate_limit_redis_errors_total counter',
     `retailos_rate_limit_redis_errors_total ${rateLimitRedisErrors}`,
+  )
+
+  lines.push(
+    '# HELP retailos_llm_calls_total 真实模型调用次数',
+    '# TYPE retailos_llm_calls_total counter',
+    `retailos_llm_calls_total ${llmCalls}`,
+    '# HELP retailos_llm_tokens_total LLM token 用量（来自 Provider 的 usage 字段）',
+    '# TYPE retailos_llm_tokens_total counter',
+    `retailos_llm_tokens_total{kind="prompt"} ${llmPromptTokens}`,
+    `retailos_llm_tokens_total{kind="completion"} ${llmCompletionTokens}`,
   )
 
   lines.push(
