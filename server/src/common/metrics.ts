@@ -18,9 +18,9 @@ let llmCompletionTokens = 0
 let llmCalls = 0
 // OpenRouter 等 Provider 在 usage 里直接给 cost（美元），拿不到就保持 0
 let llmCostUsd = 0
-// 多 key 轮换：额度耗尽时自动切下一段，这里记录切换次数与当前下标
-let llmKeySwitches = 0
-let llmActiveKeyIndex = 0
+// 多供应商兜底：额度耗尽时自动切下一个 profile，这里记录切换次数与当前下标
+let llmFallbackSwitches = 0
+let llmActiveProfileIndex = 0
 
 const DURATION_BUCKETS_MS = [10, 25, 50, 100, 200, 400, 800, 1600, 3200, 6400]
 const bucketCounts = new Array(DURATION_BUCKETS_MS.length).fill(0)
@@ -76,9 +76,9 @@ export function recordRateLimitRedisError() {
   rateLimitRedisErrors += 1
 }
 
-export function recordLlmKeySwitch(index: number) {
-  llmKeySwitches += 1
-  llmActiveKeyIndex = index
+export function recordLlmFallback(index: number) {
+  llmFallbackSwitches += 1
+  llmActiveProfileIndex = index
 }
 
 export function recordLlmUsage(promptTokens: number, completionTokens: number, costUsd = 0) {
@@ -178,12 +178,12 @@ export function renderMetrics(
     '# HELP retailos_llm_cost_usd_total 模型调用费用（Provider 回传的 usage.cost，拿不到则恒为 0）',
     '# TYPE retailos_llm_cost_usd_total counter',
     `retailos_llm_cost_usd_total ${llmCostUsd}`,
-    '# HELP retailos_llm_key_switches_total 因额度/鉴权失败切换 API key 的次数',
-    '# TYPE retailos_llm_key_switches_total counter',
-    `retailos_llm_key_switches_total ${llmKeySwitches}`,
-    '# HELP retailos_llm_active_key_index 当前使用的 key 下标（0=第一段）',
-    '# TYPE retailos_llm_active_key_index gauge',
-    `retailos_llm_active_key_index ${llmActiveKeyIndex}`,
+    '# HELP retailos_llm_fallback_switches_total 因额度/鉴权失败切换到下一个供应商配置的次数',
+    '# TYPE retailos_llm_fallback_switches_total counter',
+    `retailos_llm_fallback_switches_total ${llmFallbackSwitches}`,
+    '# HELP retailos_llm_active_profile_index 当前使用的供应商配置下标（0=第一段）',
+    '# TYPE retailos_llm_active_profile_index gauge',
+    `retailos_llm_active_profile_index ${llmActiveProfileIndex}`,
   )
 
   lines.push(

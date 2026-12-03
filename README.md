@@ -208,15 +208,25 @@ LLM_API_KEY=
 
 OpenRouter 的 `:free` 模型有每日请求上限，且回传 `usage.cost = 0`；付费模型才会填 `retailos_llm_cost_usd_total`。
 
-免费额度按天计，用完要等次日，因此支持多段 key 自动兜底：
+免费额度按天计，用完要等次日，因此支持多段配置顺序兜底。**每段可以是不同供应商**（base url、模型、key 都可以不同）：
 
 ```bash
-LLM_API_KEY=                    # 第一段
-LLM_API_KEY_FALLBACK=           # 第二段（支持逗号分隔多段）
+LLM_1_BASE_URL=https://<供应商A>/v1     # 第一段，优先
+LLM_1_MODEL=<模型A>
+LLM_1_API_KEY=
+
+LLM_2_BASE_URL=https://api-inference.modelscope.cn/v1
+LLM_2_MODEL=deepseek-ai/DeepSeek-V4.1-Flash-1017
+LLM_2_API_KEY=
 ```
 
-第一段返回 401/402/403/429 或错误里含 quota/balance/额度 时，自动切到下一段并重试（切之前还没向前端发过任何内容，重试安全）。
-切换是**进程内粘性**的，不会在两段之间反复试探；可观测指标：`retailos_llm_key_switches_total`、`retailos_llm_active_key_index`，日志 `llm_key_switch`。
+编号从 1 到 5，连续排列；**没有 API key 的段会被跳过**（方便先占位、后填 key）。
+
+某段返回 401/402/403/429，或错误里含 quota/balance/额度 时，自动切到下一段并重试（切换发生在收到响应头之前，还没有任何内容推给前端，重试是安全的）。切换是**进程内粘性**的，不会回头反复试探。
+
+可观测：`retailos_llm_fallback_switches_total`、`retailos_llm_active_profile_index`，日志 `llm_fallback_switch index=1 total=2 host=… model=…`（只打 host，不打 key）。
+
+兼容旧写法：若没有任何 `LLM_N_*`，回退到 `LLM_BASE_URL`/`LLM_MODEL`/`LLM_API_KEY` + `LLM_API_KEY_FALLBACK`（多段共用 `LLM_FALLBACK_BASE_URL`/`LLM_FALLBACK_MODEL`）。
 工具调用走 OpenAI 的 `tools` / `tool_calls` 协议，不支持该协议的模型会退化为纯文本回答。
 
 销售类工具（`get_sales_summary` / `get_sales_trend` / `get_store_ranking`）支持三种时间口径：`range=today|week|month`（近 1/7/30 天）、`month=YYYY-MM`（自然月，按天分桶）、`year=YYYY`（自然年，按月分桶），优先级 `month > year > range`。

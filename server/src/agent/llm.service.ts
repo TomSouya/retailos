@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { STORES } from '../domain/data'
-import { recordLlmKeySwitch, recordLlmUsage } from '../common/metrics'
+import { recordLlmFallback, recordLlmUsage } from '../common/metrics'
 
 export interface LlmToolCall {
   id: string
@@ -14,6 +14,20 @@ export interface LlmUsage {
   completionTokens: number
   totalTokens: number
   costUsd: number
+}
+
+export interface LlmProfile {
+  baseUrl: string
+  model: string
+  apiKey: string
+}
+
+function hostOf(url: string) {
+  try {
+    return new URL(url).host
+  } catch {
+    return 'invalid-url'
+  }
 }
 
 export interface LlmReply {
@@ -61,56 +75,98 @@ export class LlmService {
   }
 
   /**
-   * 按顺序排列的 key：LLM_API_KEY 优先，LLM_API_KEY_FALLBACK 支持逗号分隔多段。
-   * 免费额度按天计，第一段耗尽后切第二段，进程内粘住不再反复试探。
+   * 按顺序排列的供应商配置（base url + model + key）。
+   *
+   * 两种写法，任选其一：
+   *   1) 编号式（推荐多供应商逐段兜底）：
+   *      LLM_1_BASE_URL / LLM_1_MODEL / LLM_1_API_KEY
+   *      LLM_2_BASE_URL / LLM_2_MODEL / LLM_2_API_KEY ...
+   *   2) 兼容式：LLM_BASE_URL/LLM_MODEL/LLM_API_KEY 为主，
+   *      LLM_API_KEY_FALLBACK（逗号分隔多段）共用 LLM_FALLBACK_BASE_URL / LLM_FALLBACK_MODEL。
+   *
+   * 第一段额度耗尽或鉴权失败时切到下一段，进程内粘住，不再回切。
    */
-  private get apiKeys(): string[] {
-    const primary = String(this.config.get<string>('LLM_API_KEY', '') || '').trim()
-    const fallback = String(this.config.get<string>('LLM_API_KEY_FALLBACK', '') || '')
+  private profiles(): LlmProfile[] {
+    const read = (key: string, fallback = '') =>
+      String(this.config.get<string>(key, fallback) || '').trim()
+    const asUrl = (value: string, fallback: string) =>
+      (value || fallback).replace(/\/$/, '')
+
+    const indexed: LlmProfile[] = []
+    for (let index = 1; index <= 5; index += 1) {
+      const key = read(`LLM_${index}_API_KEY`)
+      const baseUrl = read(`LLM_${index}_BASE_URL`)
+      if (!key && !baseUrl) continue
+      indexed.push({
+        baseUrl: asUrl(baseUrl, 'https://api.openai.com/v1'),
+        model: read(`LLM_${index}_MODEL`, 'deepseek-chat'),
+        apiKey: key,
+      })
+    }
+    if (indexed.length) return indexed.filter((item) => Boolean(item.apiKey))
+
+    const primaryBase = asUrl(read('LLM_BASE_URL'), 'https://api.openai.com/v1')
+    const primaryModel = read('LLM_MODEL', 'deepseek-chat')
+    const primaryKey = read('LLM_API_KEY')
+    const fallbackBase = asUrl(read('LLM_FALLBACK_BASE_URL'), primaryBase)
+    const fallbackModel = read('LLM_FALLBACK_MODEL', primaryModel)
+    const fallbackKeys = read('LLM_API_KEY_FALLBACK')
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean)
-    return [primary, ...fallback].filter(Boolean)
+
+    const list: LlmProfile[] = []
+    if (primaryKey) {
+      list.push({ baseUrl: primaryBase, model: primaryModel, apiKey: primaryKey })
+    }
+    for (const key of fallbackKeys) {
+      list.push({ baseUrl: fallbackBase, model: fallbackModel, apiKey: key })
+    }
+    return list
   }
 
-  private keyIndex = 0
+  private profileIndex = 0
+
+  private activeProfile(): LlmProfile | undefined {
+    const list = this.profiles()
+    return list[this.profileIndex] || list[0]
+  }
 
   private get apiKey() {
-    return this.apiKeys[this.keyIndex] || ''
+    return this.activeProfile()?.apiKey || ''
   }
 
-  /** 额度耗尽、余额不足、key 失效都属于「换一段 key 可能就好」 */
+  private get baseUrl() {
+    return this.activeProfile()?.baseUrl || 'https://api.openai.com/v1'
+  }
+
+  private get model() {
+    return this.activeProfile()?.model || 'deepseek-chat'
+  }
+
+  /** 额度耗尽、余额不足、key 失效都属于「换一段配置可能就好」 */
   private switchable(status: number, detail: string) {
     if ([401, 402, 403, 429].includes(status)) return true
     return /insufficient|quota|balance|rate limit|exceeded|限流|额度/i.test(detail)
   }
 
-  /** 切到下一段 key；没有更多可用 key 时返回 false */
-  private advanceKey() {
-    const keys = this.apiKeys
-    if (this.keyIndex + 1 >= keys.length) return false
-    this.keyIndex += 1
-    recordLlmKeySwitch(this.keyIndex)
-    // 只打 key 下标，不打印 key 本身
+  /** 切到下一段供应商配置；没有更多可用配置时返回 false */
+  private advanceProfile() {
+    const list = this.profiles()
+    if (this.profileIndex + 1 >= list.length) return false
+    this.profileIndex += 1
+    recordLlmFallback(this.profileIndex)
+    // 只打下标与 host，不打印 key
+    const next = list[this.profileIndex]
     console.warn(
-      `llm_key_switch index=${this.keyIndex} reason=quota_or_auth total=${keys.length}`,
+      `llm_fallback_switch index=${this.profileIndex} total=${list.length} host=${hostOf(next.baseUrl)} model=${next.model}`,
     )
     return true
   }
 
-  private get baseUrl() {
-    return this.config
-      .get<string>('LLM_BASE_URL', 'https://api.openai.com/v1')
-      .replace(/\/$/, '')
-  }
-
-  private get model() {
-    return this.config.get<string>('LLM_MODEL', 'deepseek-chat')
-  }
-
   get enabled() {
     if (this.provider === 'rule') return false
-    return this.provider === 'stub' || this.apiKeys.length > 0
+    return this.provider === 'stub' || this.profiles().length > 0
   }
 
   get mode() {
@@ -128,7 +184,7 @@ export class LlmService {
     const timer = setTimeout(() => controller.abort(), 60000)
     try {
       let response: Response | null = null
-      for (let attempt = 0; attempt < Math.max(1, this.apiKeys.length); attempt++) {
+      for (let attempt = 0; attempt < Math.max(1, this.profiles().length); attempt++) {
         const res = await fetch(`${this.baseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
@@ -149,7 +205,7 @@ export class LlmService {
           break
         }
         const detail = await res.text()
-        if (this.switchable(res.status, detail) && this.advanceKey()) continue
+        if (this.switchable(res.status, detail) && this.advanceProfile()) continue
         throw new Error(
           `模型调用失败（${res.status}）：${detail.slice(0, 160)}`,
         )
@@ -190,7 +246,7 @@ export class LlmService {
     const timer = setTimeout(() => controller.abort(), 90000)
     try {
       let response: Response | null = null
-      for (let attempt = 0; attempt < Math.max(1, this.apiKeys.length); attempt++) {
+      for (let attempt = 0; attempt < Math.max(1, this.profiles().length); attempt++) {
         const res = await fetch(`${this.baseUrl}/chat/completions`, {
           method: 'POST',
           headers: {
@@ -215,7 +271,7 @@ export class LlmService {
         }
         const detail = await res.text()
         // 走到这里说明还没有任何 delta 发给前端，换 key 重试是安全的
-        if (this.switchable(res.status, detail) && this.advanceKey()) continue
+        if (this.switchable(res.status, detail) && this.advanceProfile()) continue
         throw new Error(
           `模型调用失败（${res.status}）：${detail.slice(0, 160)}`,
         )
