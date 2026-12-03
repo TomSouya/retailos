@@ -58,12 +58,43 @@ describe('resolvePeriodInput 统计窗口', () => {
     }
   })
 
-  it('range=today 按小时分桶，range=week 按天分桶', () => {
-    expect(resolvePeriodInput({ range: 'today' }).granularity).toBe('hour')
-    expect(resolvePeriodInput({ range: 'today' }).days).toBe(1)
-    const week = resolvePeriodInput({ range: 'week' })
-    expect(week.granularity).toBe('day')
-    expect(week.days).toBe(7)
+  it('range=today 按小时分桶', () => {
+    const p = resolvePeriodInput({ range: 'today' })
+    expect(p.granularity).toBe('hour')
+    expect(p.days).toBe(1)
+  })
+
+  it('range=month 是「本自然月至今」，不是近 30 天', () => {
+    const p = resolvePeriodInput({ range: 'month' })
+    const now = new Date()
+    expect(ymd(p.start)).toBe(
+      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`,
+    )
+    // 环比起点是上月 1 日
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1)
+    expect(ymd(p.previousStart)).toBe(
+      `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}-01`,
+    )
+    expect(p.days).toBeLessThanOrEqual(31)
+  })
+
+  it('range=week 从本周一开始，环比起点是上周一', () => {
+    const p = resolvePeriodInput({ range: 'week' })
+    expect(p.start.getDay()).toBe(1)
+    const diff = Math.round(
+      (p.start.getTime() - p.previousStart.getTime()) / 86400000,
+    )
+    expect(diff).toBe(7)
+    expect(p.granularity).toBe('day')
+  })
+
+  it('自然周期的 days 等于已过天数，用于等长环比', () => {
+    const today = resolvePeriodInput({ range: 'today' })
+    expect(today.days).toBe(1)
+    const month = resolvePeriodInput({ range: 'month' })
+    const now = new Date()
+    const expected = now.getDate() // 本月 1 号到今天的自然日数
+    expect(month.days).toBe(expected)
   })
 
   it('未传任何参数时默认 week，且窗口终点不含明天', () => {

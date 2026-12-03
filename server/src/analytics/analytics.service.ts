@@ -31,12 +31,6 @@ interface Period {
 const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/
 const YEAR_PATTERN = /^(\d{4})$/
 
-const RANGE_DAYS: Record<RangeKey, number> = {
-  today: 1,
-  week: 7,
-  month: 30,
-}
-
 const RANGE_LABELS: Record<RangeKey, string> = {
   today: '今日',
   week: '本周',
@@ -129,10 +123,13 @@ export function resolvePeriodInput(input: {
     }
   }
 
+  // 相对周期一律按「自然周期至今」，与标签（今日/本周/本月）保持一致。
+  // 原实现 week=近 7 天、month=近 30 天，会让模型把 30 天窗口说成「本月」，数字对不上。
   const range = normalizeRangeKey(input.range)
+  const today = startOfDay(new Date())
+  const end = addDays(today, 1)
+
   if (range === 'today') {
-    const today = startOfDay(new Date())
-    const end = addDays(today, 1)
     return {
       key: range,
       label: RANGE_LABELS[range],
@@ -144,14 +141,30 @@ export function resolvePeriodInput(input: {
     }
   }
 
-  const days = RANGE_DAYS[range]
-  const start = addDays(startOfDay(new Date()), -(days - 1))
+  if (range === 'week') {
+    // 周一为一周起点
+    const offset = (today.getDay() + 6) % 7
+    const start = addDays(today, -offset)
+    const days = Math.round((end.getTime() - start.getTime()) / 86400000)
+    return {
+      key: range,
+      label: RANGE_LABELS[range],
+      start,
+      end,
+      previousStart: addDays(start, -7),
+      days,
+      granularity: 'day',
+    }
+  }
+
+  const start = new Date(today.getFullYear(), today.getMonth(), 1)
+  const days = Math.round((end.getTime() - start.getTime()) / 86400000)
   return {
     key: range,
     label: RANGE_LABELS[range],
     start,
-    end: addDays(startOfDay(new Date()), 1),
-    previousStart: addDays(start, -days),
+    end,
+    previousStart: new Date(today.getFullYear(), today.getMonth() - 1, 1),
     days,
     granularity: 'day',
   }
@@ -304,6 +317,7 @@ export class AnalyticsService {
       }
     }
 
+    const previousEnd = addDays(previousStart, days)
     const rows = await this.ordersRepository.find({
       where: {
         storeId: In(stores.map((store) => store.id)),
@@ -317,7 +331,10 @@ export class AnalyticsService {
     return {
       stores,
       current: inWindow.filter((row) => row.createdAt >= currentStart),
-      previous: inWindow.filter((row) => row.createdAt < currentStart),
+      // 环比取等长的上一周期（如本月 1–3 日 vs 上月 1–3 日），不是整个上一周期
+      previous: inWindow.filter(
+        (row) => row.createdAt >= previousStart && row.createdAt < previousEnd,
+      ),
       currentStart,
       today,
       days,
