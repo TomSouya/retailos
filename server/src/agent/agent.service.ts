@@ -626,6 +626,15 @@ export class AgentService {
               errorCode: error.code,
               durationMs: Date.now() - started,
             })
+            // 工具失败时也给一句可读答复：否则前端只看到「我会先理解你的问题」然后没有下文
+            const errorText =
+              error.code === 'FORBIDDEN'
+                ? String(error.message || '当前角色无权执行该操作')
+                : `暂时无法完成这次查询：${error.message || '工具执行失败'}。可以换个范围或稍后重试。`
+            const errorMsgId = uid('msg')
+            emit({ type: 'TEXT_MESSAGE_START', messageId: errorMsgId, kind: 'result' })
+            emit({ type: 'TEXT_MESSAGE_CONTENT', messageId: errorMsgId, delta: errorText })
+            emit({ type: 'TEXT_MESSAGE_END', messageId: errorMsgId })
             emit({
               type: 'RUN_ERROR',
               message: error.message,

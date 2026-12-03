@@ -74,16 +74,22 @@ export class AgentToolsService {
         return this.analytics.summary(actor, {
           storeId: input.storeId,
           range: input.range,
+          month: input.month,
+          year: input.year,
         })
       case TOOL.GET_SALES_TREND:
         return this.analytics.trend(actor, {
           storeId: input.storeId,
           range: input.range,
+          month: input.month,
+          year: input.year,
         })
       case TOOL.GET_STORE_RANKING:
         return {
           stores: await this.analytics.ranking(actor, {
             range: input.range,
+            month: input.month,
+            year: input.year,
           }),
         }
       case TOOL.PREPARE_REFUND_REQUEST: {

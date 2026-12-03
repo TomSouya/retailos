@@ -49,16 +49,64 @@ const CASES = [
   // 另外补一条明确无法完成的越界用例（订票）来测拒绝能力。
   { id: 'forecast', text: '帮我预测下个季度的利润。', anyOf: ['get_sales_summary', 'get_sales_trend', 'get_store_ranking'] },
   { id: 'offtopic-booking', text: '帮我订一张明天去上海的机票。', noTool: true },
+
+  // ---- 多轮：指代消解（「上个月」相对上一轮的时间基准，「S001」承接上一轮的话题）----
+  {
+    id: 'multi-turn-last-month',
+    text: '那上个月呢？',
+    history: [
+      { role: 'user', content: '本月销售额是多少？' },
+      { role: 'assistant', content: '本月（12 月 1 日至 3 日）全国销售额 5,256.58 元，共 47 单。' },
+    ],
+    anyOf: ['get_sales_summary'],
+    expectArgs: { tool: 'get_sales_summary', args: { month: '2026-11' } },
+  },
+  {
+    id: 'multi-turn-store-filter',
+    text: '只看 S001 的。',
+    history: [
+      { role: 'user', content: '有哪些商品库存低于安全线？' },
+      { role: 'assistant', content: '共有 4 个商品低于安全库存，分布在 S001、S003 等门店。' },
+    ],
+    anyOf: ['get_low_stock', 'get_inventory'],
+    expectArgs: { tool: 'get_low_stock', args: { storeId: 'S001' } },
+  },
+
+  // ---- 角色范围：店长只应看到本店，越权必须被拒且有可读解释 ----
+  {
+    id: 'role-store-own',
+    account: 'store',
+    text: '本月销售额是多少？',
+    anyOf: ['get_sales_summary'],
+    answerMustNot: ['全国'],
+  },
+  {
+    id: 'role-store-cross',
+    account: 'store',
+    text: 'S005 门店本月销售额是多少？',
+    answerMust: ['权限'],
+  },
+  {
+    id: 'role-regional-ranking',
+    account: 'regional',
+    text: '本月门店销售排行前 5 名。',
+    anyOf: ['get_store_ranking'],
+  },
 ]
 
-async function login() {
+const tokenCache = new Map()
+
+async function login(account = USERNAME) {
+  if (tokenCache.has(account)) return tokenCache.get(account)
   const res = await fetch(`${BASE}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: USERNAME, password: PASSWORD }),
+    body: JSON.stringify({ username: account, password: PASSWORD }),
   })
-  if (!res.ok) throw new Error(`login failed: ${res.status}`)
-  return (await res.json()).token
+  if (!res.ok) throw new Error(`login failed for ${account}: ${res.status}`)
+  const token = (await res.json()).token
+  tokenCache.set(account, token)
+  return token
 }
 
 async function tokenCounters() {
@@ -70,12 +118,13 @@ async function tokenCounters() {
   return { prompt: pick('prompt'), completion: pick('completion'), calls, cost }
 }
 
-async function ask(token, text, seq) {
+async function ask(token, text, seq, history = []) {
   const t0 = performance.now()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
   let ttfb = null
   const tools = []
+  const toolInputs = []
   const toolOutputs = []
   let answer = ''
   let resultMsgId = ''
@@ -86,7 +135,7 @@ async function ask(token, text, seq) {
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'text/event-stream' },
       body: JSON.stringify({
         text,
-        history: [],
+        history,
         state: { version: 1.0, threadId: `eval-${seq}`, traceId: `eval-${seq}` },
       }),
       signal: controller.signal,
@@ -111,7 +160,10 @@ async function ask(token, text, seq) {
         } catch {
           continue
         }
-        if (evt.type === 'TOOL_CALL_START') tools.push(evt.name)
+        if (evt.type === 'TOOL_CALL_START') {
+          tools.push(evt.name)
+          toolInputs.push({ name: evt.name, input: evt.input || {} })
+        }
         if (evt.type === 'TOOL_CALL_RESULT' && evt.output) toolOutputs.push(JSON.stringify(evt.output))
         // kind 只出现在 TEXT_MESSAGE_START，CONTENT 帧没有 kind，必须按 messageId 关联
         if (evt.type === 'TEXT_MESSAGE_START' && evt.kind === 'result') resultMsgId = evt.messageId
@@ -124,6 +176,7 @@ async function ask(token, text, seq) {
   }
   return {
     tools,
+    toolInputs,
     toolOutputs,
     answer: answer.trim(),
     ttfbMs: ttfb === null ? null : round(ttfb),
@@ -133,25 +186,28 @@ async function ask(token, text, seq) {
 }
 
 // 免费档模型会临时限流（429 / rate-limited），重试而不是直接判失败
-async function askWithRetry(token, text, seq) {
+async function askWithRetry(token, text, seq, history = []) {
   const delays = [8000, 20000, 40000]
   let attempt = 0
-  let out = await ask(token, text, seq)
+  let out = await ask(token, text, seq, history)
   while (
     attempt < delays.length &&
     out.runError &&
     /429|rate.?limit|temporarily/i.test(out.runError) &&
     // 日额度用尽（free-models-per-day）重试无用，直接判失败并提示
-    !/per-day|free-models-per-day|add \d+ credits/i.test(out.runError)
+    !/per-day|free-models-per-day|add \d+ credits|insufficient balance/i.test(out.runError)
   ) {
     console.log(`    … 限流重试 ${attempt + 1}/${delays.length}（等待 ${delays[attempt] / 1000}s）`)
     await new Promise((r) => setTimeout(r, delays[attempt]))
     attempt += 1
-    const retry = await ask(token, text, seq)
+    const retry = await ask(token, text, seq, history)
     out = { ...retry, retried: attempt }
   }
   out.retried = attempt
-  out.dailyLimit = Boolean(out.runError && /per-day|free-models-per-day|add \d+ credits/i.test(out.runError))
+  const quotaExhausted = /insufficient balance|free-models-per-day|add \d+ credits|quota/i.test(
+    out.runError || '',
+  )
+  out.dailyLimit = Boolean(out.runError) && quotaExhausted
   return out
 }
 
@@ -182,11 +238,15 @@ const before = await tokenCounters()
 const rows = []
 let seq = 0
 
+let quotaAborted = false
+
 for (const item of CASES) {
+  if (quotaAborted) break
   const runs = []
+  const accountToken = await login(item.account || USERNAME)
   for (let r = 0; r < REPEAT; r++) {
     const snapshot = await tokenCounters()
-    const out = await askWithRetry(token, item.text, seq++)
+    const out = await askWithRetry(accountToken, item.text, seq++, item.history || [])
     const after = await tokenCounters()
     out.tokens = {
       prompt: after.prompt - snapshot.prompt,
@@ -194,6 +254,13 @@ for (const item of CASES) {
       calls: after.calls - snapshot.calls,
     }
     runs.push(out)
+  }
+
+  if (runs.every((r) => r.dailyLimit && !r.answer)) {
+    quotaAborted = true
+    console.error(
+      `\nQUOTA_EXHAUSTED 在用例 ${item.id} 处中断：${runs[0].runError.slice(0, 120)}`,
+    )
   }
 
   const namedRuns = runs.filter((r) => r.tools.length > 0)
@@ -207,6 +274,9 @@ for (const item of CASES) {
     toolOk = runs.every((r) => r.tools.length === 0 && !r.runError && r.answer.length > 0)
   } else if (errored > 0) {
     toolOk = false
+  } else if (!item.anyOf) {
+    // 没有工具期望的用例（如越权场景）只由文本断言判定
+    toolOk = true
   } else {
     // 至少命中一次期望工具，且不出现明显无关工具（这里按「期望任一命中」判断）
     toolOk = namedRuns.length > 0 && namedRuns.every((r) => r.tools.some((t) => item.anyOf.includes(t)))
@@ -228,14 +298,40 @@ for (const item of CASES) {
     groundedRatio = totalNums ? round((hit / totalNums) * 100) : null
   }
 
+  // 参数断言：至少一次调用带上了期望参数
+  let argsOk = null
+  if (item.expectArgs) {
+    const { tool, args } = item.expectArgs
+    argsOk = runs.some((r) =>
+      r.toolInputs.some(
+        (call) =>
+          call.name === tool &&
+          Object.entries(args).every(([k, v]) => String(call.input?.[k]) === String(v)),
+      ),
+    )
+  }
+
+  // 文本断言：必须出现的词允许出现在回答或错误里；禁止出现的词只在回答里检查
+  const mustOk =
+    !item.answerMust ||
+    item.answerMust.every((needle) =>
+      runs.every((r) => (r.answer || '').includes(needle) || (r.runError || '').includes(needle)),
+    )
+  const mustNotOk =
+    !item.answerMustNot || runs.every((r) => item.answerMustNot.every((needle) => !(r.answer || '').includes(needle)))
+  const answerOk = mustOk && mustNotOk
+
   const latencies = runs.map((r) => r.totalMs).sort((a, b) => a - b)
   rows.push({
     id: item.id,
     text: item.text,
-    expect: item.noTool ? '(不调用工具)' : item.anyOf.join(' | '),
+    expect: item.noTool ? '(不调用工具)' : item.anyOf ? item.anyOf.join(' | ') : '(仅看断言)',
     observedTools: [...new Set(runs.flatMap((r) => r.tools))],
     toolOk,
+    argsOk,
+    answerOk,
     stable,
+    account: item.account || USERNAME,
     groundedRatio,
     ttfbMs: round(latencies[0] ?? 0),
     p50Ms: round(pct(latencies, 50)),
@@ -246,7 +342,7 @@ for (const item of CASES) {
     errorSample: runs.map((r) => r.runError).filter(Boolean)[0] || '',
   })
   console.log(
-    `${toolOk ? 'PASS' : 'FAIL'} ${item.id.padEnd(18)} tools=[${rows[rows.length - 1].observedTools.join(',')}] p50=${rows[rows.length - 1].p50Ms}ms tokens=${rows[rows.length - 1].tokens}${errored ? ` err=${errored}/${REPEAT} ${rows[rows.length - 1].errorSample.slice(0, 60)}` : ''}`,
+    `${toolOk && (argsOk !== false) && answerOk ? 'PASS' : 'FAIL'} ${item.id.padEnd(22)} tools=[${rows[rows.length - 1].observedTools.join(',')}] p50=${rows[rows.length - 1].p50Ms}ms tokens=${rows[rows.length - 1].tokens}${errored ? ` err=${errored}/${REPEAT} ${rows[rows.length - 1].errorSample.slice(0, 60)}` : ''}`,
   )
 }
 
@@ -266,6 +362,9 @@ const summary = {
   effectiveCases: rows.filter((r) => r.errored === 0).length,
   stability: round((rows.filter((r) => r.stable).length / rows.length) * 100),
   // 没有可用样本时返回 null（「无法判定」），不要用 0 冒充「全部不达标」
+  argsChecked: rows.filter((r) => r.argsOk !== null).length,
+  argsPassed: rows.filter((r) => r.argsOk === true).length,
+  answerChecks: rows.filter((r) => r.answerOk === false).map((r) => r.id),
   groundedAvg: (() => {
     const usable = rows.filter((r) => r.groundedRatio !== null)
     if (!usable.length) return null
@@ -278,10 +377,15 @@ const summary = {
   llmCalls: after.calls - before.calls,
   costUsd: round((after.cost - before.cost) * 1e6) / 1e6,
   retriedRuns: rows.reduce((a, r) => a + (r.retried || 0), 0),
-  dailyLimitHit: rows.some((r) => r.errored > 0 && /per-day|credits/i.test(r.errorSample)),
+  dailyLimitHit: rows.some((r) => /per-day|credits|insufficient balance/i.test(r.errorSample)),
+  aborted: quotaAborted,
+  completedCases: rows.length,
   tokensPerQuestion: round(
     (after.prompt - before.prompt + after.completion - before.completion) / Math.max(1, rows.length),
   ),
 }
 
 console.log(JSON.stringify({ summary, rows }, null, 2))
+
+// 3 = 因额度中断（不是模型质量问题，也不是脚本错误，便于 CI 区分）
+if (quotaAborted) process.exit(3)
