@@ -26,6 +26,8 @@ interface Period {
   previousStart: Date
   days: number
   granularity: Granularity
+  /** 窗口结束时间仍晚于现在 => 最后一格是进行中的周期，数值未固定 */
+  current: boolean
 }
 
 const MONTH_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])$/
@@ -103,6 +105,7 @@ export function resolvePeriodInput(input: {
       previousStart: new Date(year, monthIndex - 1, 1),
       days: Math.round((end.getTime() - start.getTime()) / 86400000),
       granularity: 'day',
+      current: end.getTime() > Date.now(),
     }
   }
 
@@ -120,6 +123,7 @@ export function resolvePeriodInput(input: {
       previousStart: new Date(year - 1, 0, 1),
       days: Math.round((end.getTime() - start.getTime()) / 86400000),
       granularity: 'month',
+      current: end.getTime() > Date.now(),
     }
   }
 
@@ -138,6 +142,7 @@ export function resolvePeriodInput(input: {
       previousStart: addDays(today, -1),
       days: 1,
       granularity: 'hour',
+      current: true,
     }
   }
 
@@ -154,6 +159,7 @@ export function resolvePeriodInput(input: {
       previousStart: addDays(start, -7),
       days,
       granularity: 'day',
+      current: true,
     }
   }
 
@@ -167,6 +173,7 @@ export function resolvePeriodInput(input: {
     previousStart: new Date(today.getFullYear(), today.getMonth() - 1, 1),
     days,
     granularity: 'day',
+    current: true,
   }
 }
 
@@ -620,6 +627,7 @@ export class AnalyticsService {
         granularity: period.granularity,
         start: `${period.start.getFullYear()}-${pad(period.start.getMonth() + 1)}-${pad(period.start.getDate())}`,
         days: period.days,
+        current: period.current,
       },
       // 数据的实际起点：年视图有 9 个空桶，必须告诉前端从哪个月开始才有记录
       dataStart: await this.dataStart(actor),
