@@ -635,7 +635,16 @@ results.push(
   `orders: ${ordersBody.orders.length}, detail items ${orderDetail.items.length}`,
 )
 
-const refundOrder = ordersBody.orders.find(
+// 退款用店长 token 发起，只能退本店订单，所以必须是 S001；
+// 但门店数从 8 扩到 50 后，默认第一页 10 条里含 S001 的概率只剩约 18%，
+// 因此这里显式按门店查询，不依赖列表顺序。
+const refundCandidatesResponse = await fetch(
+  `${base}/api/orders?storeId=S001&pageSize=50`,
+  { headers: { Authorization: `Bearer ${ownerToken}` } },
+)
+assert(refundCandidatesResponse.ok, 'S001 订单查询失败')
+const refundCandidates = await refundCandidatesResponse.json()
+const refundOrder = refundCandidates.orders.find(
   (order) =>
     order.storeId === 'S001' &&
     ['paid', 'partially_refunded'].includes(order.status) &&

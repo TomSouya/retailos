@@ -22,7 +22,7 @@ export const STORE_SEED = STORES.map((store) => ({
   openedAt: STORE_PROFILES[store.id]?.openedAt || '2024-01-01',
 }))
 
-export const MEMBER_SEED = [
+const BASE_MEMBER_SEED = [
   {
     id: 'MB-0001',
     name: '张女士',
@@ -104,3 +104,38 @@ export const MEMBER_SEED = [
     status: 'dormant',
   },
 ]
+
+/**
+ * 会员：原有 8 位保留为「高保真样本」，其余门店按确定性规则各生成 2 位。
+ * 不补齐的话，50 家门店里只有 7 家有会员，会员订单占比会被稀释到个位数，
+ * 看起来像「会员体系失效」，实际是数据没铺开。
+ */
+function buildMembers() {
+  const covered = new Set(BASE_MEMBER_SEED.map((item) => item.storeId))
+  const levels = ['gold', 'silver', 'normal'] as const
+  const surnames = ['李', '王', '陈', '刘', '杨', '黄', '周', '吴', '徐', '孙', '马', '朱']
+  const titles = ['女士', '先生']
+  const generated: Array<Record<string, any>> = []
+  let sequence = BASE_MEMBER_SEED.length
+
+  STORES.filter((store) => !covered.has(store.id)).forEach((store, storeIndex) => {
+    for (let index = 0; index < 2; index += 1) {
+      sequence += 1
+      const seed = storeIndex * 13 + index * 7
+      generated.push({
+        id: `MB-${String(sequence).padStart(4, '0')}`,
+        name: `${surnames[seed % surnames.length]}${titles[seed % titles.length]}`,
+        phone: `139${String(10000000 + seed * 137 + Number(store.id.slice(1)) * 971).slice(-8)}`,
+        level: levels[seed % levels.length],
+        storeId: store.id,
+        points: 200 + ((seed * 53) % 2600),
+        joinedAt: `2025-${String((seed % 12) + 1).padStart(2, '0')}-${String((seed % 27) + 1).padStart(2, '0')} 10:00`,
+        status: 'normal',
+      })
+    }
+  })
+
+  return [...BASE_MEMBER_SEED, ...generated]
+}
+
+export const MEMBER_SEED = buildMembers()
