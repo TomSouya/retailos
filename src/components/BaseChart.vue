@@ -1,6 +1,6 @@
 <script setup>
 import * as echarts from 'echarts/core'
-import { BarChart, LineChart } from 'echarts/charts'
+import { BarChart, LineChart, ScatterChart } from 'echarts/charts'
 import {
   GridComponent,
   LegendComponent,
@@ -13,6 +13,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 echarts.use([
   LineChart,
   BarChart,
+  ScatterChart,
   GridComponent,
   MarkAreaComponent,
   TooltipComponent,
@@ -25,6 +26,8 @@ const props = defineProps({
   height: { type: String, default: '280px' },
 })
 
+const emit = defineEmits(['chartClick'])
+
 const chartEl = ref(null)
 let chart = null
 let observer = null
@@ -36,6 +39,7 @@ function render() {
 
 onMounted(() => {
   chart = echarts.init(chartEl.value)
+  chart.on('click', (params) => emit('chartClick', params))
   render()
   observer = new ResizeObserver(() => chart?.resize())
   observer.observe(chartEl.value)

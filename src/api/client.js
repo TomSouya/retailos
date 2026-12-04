@@ -363,6 +363,14 @@ export async function fetchDashboard(range = 'week', options = {}) {
   return parseResponse(response)
 }
 
+export async function fetchInventoryHealth(options = {}) {
+  const response = await fetch(
+    `${API_BASE_URL}/api/dashboard/inventory-health${queryString(options)}`,
+    { headers: authHeaders() },
+  )
+  return parseResponse(response)
+}
+
 export async function downloadCsv(path, fallbackName = 'retailos-export.csv') {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     headers: authHeaders(),

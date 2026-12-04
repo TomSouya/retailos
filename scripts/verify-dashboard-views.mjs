@@ -69,6 +69,8 @@ try {
     })(),
     legend: document.querySelector('.trend-card canvas') ? 'canvas' : '',
     barFills: document.querySelectorAll('.ranking-card .bar-fill').length,
+    healthCard: Boolean(document.querySelector('.health-card')),
+    healthCanvas: document.querySelectorAll('.health-card canvas').length,
     // 图例文本画在 canvas 上，改用 title 属性/序列名不可行，这里用 canvas 存在 + 内嵌条数量间接校验
   }))
   assert(/按.+聚合/.test(dayState.subtitle || ''), '按日视图应显示聚合口径副标题')
@@ -76,6 +78,8 @@ try {
   assert(dayState.note.includes('进行中'), '按日视图应标注末点为进行中的当天')
   assert(!dayState.rangeDisabled, '按日视图时间范围切换应可用')
   assert(dayState.barFills >= 3, `门店排行应内嵌横向条，实际 ${dayState.barFills} 条`)
+  assert(dayState.healthCard, '应显示门店库存健康度卡片')
+  assert(dayState.healthCanvas === 1, '库存健康度应渲染散点图')
 
   // ---- 按月视图（自然年）----
   await clickByText(page, '.trend-card .el-radio-button__inner', '按月')

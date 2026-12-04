@@ -8,6 +8,7 @@ import {
   Refresh,
 } from '@element-plus/icons-vue'
 import StorePulse from '@/components/StorePulse.vue'
+import InventoryHealthCard from '@/components/InventoryHealthCard.vue'
 
 const BaseChart = defineAsyncComponent(
   () => import('@/components/BaseChart.vue'),
@@ -677,6 +678,11 @@ function askAgent(text) {
         </div>
       </section>
     </div>
+
+    <InventoryHealthCard
+      :range="range"
+      :year="isMonthly ? currentYear : undefined"
+    />
   </div>
 </template>
 
