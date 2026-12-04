@@ -89,6 +89,8 @@ const storePulseItems = computed(() => dashboard.data?.storePulse || [])
 const period = computed(() => dashboard.data?.period || null)
 const dataStart = computed(() => dashboard.data?.dataStart || '')
 const isMonthly = computed(() => period.value?.granularity === 'month')
+// 接口返回 current=true 表示最后一格是尚未结束的周期（今天/本周/本月/今年）
+const isCurrentPeriod = computed(() => period.value?.current === true)
 const leadingEmptyMonths = computed(() => {
   if (!isMonthly.value) return 0
   const values = trend.value.sales || []
@@ -204,6 +206,42 @@ function deltaClass(value) {
   return String(value || '').trim().startsWith('-') ? 'is-down' : 'is-up'
 }
 
+function ongoingIndex() {
+  if (!isCurrentPeriod.value) return -1
+  const length = trend.value.labels?.length || 0
+  return length ? length - 1 : -1
+}
+
+function isLastOngoing(index) {
+  return index === ongoingIndex()
+}
+
+// 末点值为 0 时，空心点会与坐标轴重合看不见，所以额外用文字标签标「进行中」
+const ongoingLabel = {
+  show: true,
+  position: 'top',
+  distance: 6,
+  formatter: '进行中',
+  color: '#8a93a2',
+  fontSize: 10,
+}
+
+// 折线：末点改空心，其余保持实心
+function markOngoingPoints(values) {
+  const target = ongoingIndex()
+  return (values || []).map((value, index) =>
+    index === target
+      ? {
+          value,
+          symbol: 'emptyCircle',
+          symbolSize: 8,
+          itemStyle: { color: '#ffffff', borderColor: '#2b4edb', borderWidth: 2 },
+          label: ongoingLabel,
+        }
+      : value,
+  )
+}
+
 const chartOption = computed(() => {
   const monthly = isMonthly.value
   const labels = trend.value.labels || []
@@ -228,9 +266,15 @@ const chartOption = computed(() => {
         type: 'bar',
         barMaxWidth: 14,
         barGap: '30%',
-        data: sales.map((value) => ({
+        data: sales.map((value, index) => ({
           value,
-          itemStyle: { color: '#2b4edb', borderRadius: [3, 3, 0, 0] },
+          label: isLastOngoing(index) ? ongoingLabel : undefined,
+          itemStyle: {
+            color: '#2b4edb',
+            borderRadius: [3, 3, 0, 0],
+            // 末柱是进行中的当月：降透明度；值为 0 时柱高为 0，靠标签兜底
+            ...(isLastOngoing(index) ? { opacity: 0.45 } : {}),
+          },
         })),
         // 零值柱高度为 0，看不见；用灰底区域标注「无数据」区间才不误导
         markArea:
@@ -257,7 +301,8 @@ const chartOption = computed(() => {
         smooth: true,
         symbol: 'circle',
         symbolSize: 6,
-        data: sales,
+        // 末点是进行中的当天：空心表示「尚未定稿」
+        data: markOngoingPoints(sales),
         lineStyle: { width: 2.2, color: '#2b4edb' },
         itemStyle: { color: '#2b4edb', borderColor: '#ffffff', borderWidth: 2 },
         areaStyle: { color: 'rgba(43, 78, 219, 0.08)' },
@@ -269,9 +314,13 @@ const chartOption = computed(() => {
         type: 'bar',
         barMaxWidth: 14,
         barGap: '30%',
-        data: grossProfit.map((value) => ({
+        data: grossProfit.map((value, index) => ({
           value,
-          itemStyle: { color: '#0b8a5f', borderRadius: [3, 3, 0, 0] },
+          itemStyle: {
+            color: '#0b8a5f',
+            borderRadius: [3, 3, 0, 0],
+            ...(isLastOngoing(index) ? { opacity: 0.45 } : {}),
+          },
         })),
       }
     : null
@@ -283,7 +332,7 @@ const chartOption = computed(() => {
         smooth: true,
         symbol: 'circle',
         symbolSize: 5,
-        data: grossProfit,
+        data: markOngoingPoints(grossProfit),
         lineStyle: { width: 2, color: '#0b8a5f' },
         itemStyle: { color: '#0b8a5f', borderColor: '#ffffff', borderWidth: 2 },
       }
@@ -306,7 +355,19 @@ const chartOption = computed(() => {
       borderWidth: 0,
       padding: [8, 10],
       textStyle: { color: '#f5f7fa', fontSize: 11 },
-      valueFormatter: (value) => formatCurrency(value),
+      // 末点是进行中的周期时，在标题上标出来，避免把未定稿的数值当成完整周期
+      formatter: (params) => {
+        const list = Array.isArray(params) ? params : [params]
+        if (!list.length) return ''
+        const index = list[0].dataIndex
+        const suffix = isLastOngoing(index) ? '（进行中）' : ''
+        const head = `${list[0].axisValue}${suffix}`
+        const rows = list.map((item) => {
+          const raw = item.value && typeof item.value === 'object' ? item.value.value : item.value
+          return `${item.marker}${item.seriesName}：${formatCurrency(raw)}`
+        })
+        return [head, ...rows].join('<br/>')
+      },
     },
     grid: { left: 4, right: 24, top: 28, bottom: 0, containLabel: true },
     xAxis: {
@@ -492,12 +553,17 @@ function askAgent(text) {
         <div class="card-body chart-body">
           <BaseChart :option="chartOption" height="264px" />
         </div>
-        <p v-if="isMonthly" class="chart-note">
-          全年按月汇总。
-          <template v-if="dataStart">
-            权限范围内最早记录为 {{ dataStart }}，此前 {{ leadingEmptyMonths }} 个月无销售记录（图中灰色区域），不是业务为零。
+        <p v-if="isMonthly || isCurrentPeriod" class="chart-note">
+          <template v-if="isMonthly">
+            全年按月汇总。
+            <template v-if="dataStart">
+              权限范围内最早记录为 {{ dataStart }}，此前 {{ leadingEmptyMonths }} 个月无销售记录（图中灰色区域），不是业务为零。
+            </template>
+            <template v-else>当前范围没有任何销售记录。</template>
           </template>
-          <template v-else>当前范围没有任何销售记录。</template>
+          <template v-if="isCurrentPeriod">
+            {{ isMonthly ? '最后一个柱' : '最后一个点' }}是进行中的{{ isMonthly ? '当月' : '当天' }}，数值尚未固定（图中标注「进行中」）。
+          </template>
         </p>
       </section>
 

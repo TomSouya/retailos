@@ -72,7 +72,8 @@ try {
     // 图例文本画在 canvas 上，改用 title 属性/序列名不可行，这里用 canvas 存在 + 内嵌条数量间接校验
   }))
   assert(/按.+聚合/.test(dayState.subtitle || ''), '按日视图应显示聚合口径副标题')
-  assert(!dayState.note, '按日视图不应出现数据起点说明')
+  assert(!dayState.note.includes('最早记录'), '按日视图不应出现数据起点说明')
+  assert(dayState.note.includes('进行中'), '按日视图应标注末点为进行中的当天')
   assert(!dayState.rangeDisabled, '按日视图时间范围切换应可用')
   assert(dayState.barFills >= 3, `门店排行应内嵌横向条，实际 ${dayState.barFills} 条`)
 
@@ -104,6 +105,7 @@ try {
   assert(monthState.subtitle?.includes('自然月'), '按月视图副标题应为「按自然月」')
   assert(monthState.note.includes('2026-10-04'), '说明里应给出数据起点 2026-10-04')
   assert(monthState.note.includes('无销售记录'), '说明里应点明空月份是无记录而非为零')
+  assert(monthState.note.includes('进行中'), '月视图应标注末柱为进行中的当月')
   assert(monthState.rangeDisabled, '按月视图下时间范围切换应禁用')
   assert(monthState.hasCanvas, '按月视图应渲染图表')
   assert(
