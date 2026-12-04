@@ -108,6 +108,26 @@ export const PRODUCT_SEED = [
     status: 'active',
     safetyStock: 60,
   },
+  {
+    id: 'SKU-1011',
+    name: '手工吐司 300g',
+    category: '烘焙',
+    price: 16.9,
+    costPrice: 9.5,
+    unit: '袋',
+    status: 'active',
+    safetyStock: 20,
+  },
+  {
+    id: 'SKU-1012',
+    name: '鲜鸡蛋 10 枚',
+    category: '生鲜',
+    price: 22.8,
+    costPrice: 15.2,
+    unit: '盒',
+    status: 'active',
+    safetyStock: 28,
+  },
 ]
 
 export const SUPPLIER_SEED = [
