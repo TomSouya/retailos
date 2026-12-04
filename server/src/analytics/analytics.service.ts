@@ -10,6 +10,13 @@ import {
   scopeTypeOf,
 } from '../domain/permissions'
 import { Actor } from '../domain/types'
+import {
+  type InventoryHealthStore,
+  coverageOf,
+  riskBandOf,
+  sellThroughOf,
+  turnoverOf,
+} from './inventory-health'
 
 type RangeKey = 'today' | 'week' | 'month'
 type Granularity = 'hour' | 'day' | 'month'
@@ -739,6 +746,170 @@ export class AnalyticsService {
       scope: input.storeId
         ? ctx.stores[0]?.name || '门店'
         : actor.scope,
+    }
+  }
+
+  /**
+   * 按店库存健康度。只做读操作，权限范围与驾驶舱一致。
+   * 库存缺失的门店不伪装成「周转 0 天」——turnoverOf 在无成本时返回 null。
+   */
+  async inventoryHealth(
+    actor: Actor,
+    input: { storeId?: string; range?: string; month?: string; year?: string } = {},
+  ) {
+    const period = this.resolvePeriod(input)
+    let stores = await this.scopedStores(actor)
+    if (input.storeId) {
+      stores = stores.filter((store) => store.id === input.storeId)
+      if (!stores.length) throw new ForbiddenException('当前角色无权查看该门店')
+    }
+
+    const storeIds = stores.map((store) => store.id)
+    const periodDto = {
+      key: period.key,
+      label: period.label,
+      granularity: period.granularity,
+      start: `${period.start.getFullYear()}-${pad(period.start.getMonth() + 1)}-${pad(period.start.getDate())}`,
+      days: period.days,
+      current: period.current,
+    }
+
+    if (!storeIds.length) {
+      return {
+        period: periodDto,
+        coverage: coverageOf({
+          storesInScope: 0,
+          inventoryStoreIds: [],
+          salesStoreIds: [],
+        }),
+        totals: {
+          inventoryValue: 0,
+          unitsStock: 0,
+          unitsSold: 0,
+          skuCount: 0,
+          lowStockCount: 0,
+          outOfStockCount: 0,
+          sellThrough: 0,
+          turnoverDays: null,
+          slowMoverCount: 0,
+        },
+        stores: [] as InventoryHealthStore[],
+      }
+    }
+
+    const [inventory, products, orders] = await Promise.all([
+      this.inventoryRepository.find({ where: { storeId: In(storeIds) } }),
+      this.productsRepository.find(),
+      this.ordersRepository.find({
+        where: {
+          storeId: In(storeIds),
+          createdAt: MoreThanOrEqual(period.start),
+        },
+        relations: { items: true },
+        order: { createdAt: 'ASC' },
+      }),
+    ])
+    const inWindow = orders.filter((order) => order.createdAt < period.end)
+    const costBySku = new Map(
+      products.map((product) => [product.id, Number(product.costPrice || 0)]),
+    )
+
+    const storesDto = stores.map((store): InventoryHealthStore => {
+      const items = inventory.filter((item) => item.storeId === store.id)
+      const storeOrders = inWindow.filter((order) => order.storeId === store.id)
+      const soldBySku = new Map<string, number>()
+      storeOrders.forEach((order) =>
+        (order.items || []).forEach((item) => {
+          soldBySku.set(
+            item.sku,
+            (soldBySku.get(item.sku) || 0) + Number(item.quantity || 0),
+          )
+        }),
+      )
+
+      const inventoryValue = round(
+        items.reduce(
+          (sum, item) =>
+            sum + Math.max(item.stock, 0) * (costBySku.get(item.sku) || 0),
+          0,
+        ),
+      )
+      const unitsStock = items.reduce(
+        (sum, item) => sum + Math.max(item.stock, 0),
+        0,
+      )
+      const unitsSold = Math.round(this.unitsSoldOf(storeOrders))
+      const cogs = this.periodCogs(storeOrders, costBySku)
+      const turnoverDays = turnoverOf(inventoryValue, cogs, period.days)
+      const lowStockCount = items.filter(
+        (item) => item.safetyStock > 0 && Math.max(item.stock, 0) < item.safetyStock,
+      ).length
+      const outOfStockCount = items.filter(
+        (item) => Math.max(item.stock, 0) === 0,
+      ).length
+      const slowMoverCount = items.filter(
+        (item) =>
+          Math.max(item.stock, 0) > 0 && !(soldBySku.get(item.sku) || 0),
+      ).length
+
+      const base = {
+        storeId: store.id,
+        storeName: store.name,
+        region: store.region,
+        inventoryValue,
+        unitsStock,
+        unitsSold,
+        skuCount: items.length,
+        lowStockCount,
+        outOfStockCount,
+        sellThrough: sellThroughOf(unitsSold, unitsStock),
+        turnoverDays,
+        slowMoverCount,
+      }
+      return { ...base, riskBand: riskBandOf(base) }
+    })
+
+    const totalInventoryValue = round(
+      storesDto.reduce((sum, row) => sum + row.inventoryValue, 0),
+    )
+    const totalUnitsStock = storesDto.reduce(
+      (sum, row) => sum + row.unitsStock,
+      0,
+    )
+    const totalUnitsSold = storesDto.reduce(
+      (sum, row) => sum + row.unitsSold,
+      0,
+    )
+
+    return {
+      period: periodDto,
+      coverage: coverageOf({
+        storesInScope: stores.length,
+        inventoryStoreIds: inventory.map((item) => item.storeId),
+        salesStoreIds: inWindow.map((order) => order.storeId),
+      }),
+      totals: {
+        inventoryValue: totalInventoryValue,
+        unitsStock: totalUnitsStock,
+        unitsSold: totalUnitsSold,
+        skuCount: new Set(inventory.map((item) => item.sku)).size,
+        lowStockCount: storesDto.reduce((sum, row) => sum + row.lowStockCount, 0),
+        outOfStockCount: storesDto.reduce(
+          (sum, row) => sum + row.outOfStockCount,
+          0,
+        ),
+        sellThrough: sellThroughOf(totalUnitsSold, totalUnitsStock),
+        turnoverDays: turnoverOf(
+          totalInventoryValue,
+          this.periodCogs(inWindow, costBySku),
+          period.days,
+        ),
+        slowMoverCount: storesDto.reduce(
+          (sum, row) => sum + row.slowMoverCount,
+          0,
+        ),
+      },
+      stores: storesDto,
     }
   }
 

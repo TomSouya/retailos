@@ -1,6 +1,6 @@
 # 按店库存健康度接口设计
 
-状态：**设计稿，未实现；数据前置条件已满足**（2026-12-04 补齐到 50 家门店，详见第 4 节）。
+状态：**接口已实现（2026-12-04），前端散点图尚未接入**。数据前置条件已满足（50 家门店，详见第 4 节）。
 
 早期版本曾受限于「8 家门店只有 2 家有库存」，当时结论是「不要放进默认面板」。该阻塞已解除：现在 50 家门店均有库存与销量，`coverage.complete` 为 true，可以直接出散点图。
 
@@ -136,17 +136,30 @@ Authorization: Bearer <jwt>
 - 行业务数据已重建：主库与 staging 均为 **50 店 / 8869 单 / 600 库存**，基线见 `reports/dashboard-baseline/2026-12-04T03-55-40-summary.md`；
 - 库存金额从「0」变为 **¥525,006.90**，周转 65.8 天——之前 S002 金额为 0 是孤儿 SKU 导致的，不是真实缺货。
 
-## 5. 分阶段落地
+## 5. 落地进度
 
-| 阶段 | 内容 | 依赖 |
+| 阶段 | 内容 | 状态 |
 | --- | --- | --- |
-| 1 | 接口 + 单测（纯函数化的 `bandOf()`、`turnoverOf()`） | 无 |
-| 2 | 覆盖度字段 `coverage` + 前端「数据不足」降级 | 阶段 1 |
-| 3 | ~~补齐库存 seed，`complete` 转 true~~ | **已完成**（2026-12-04） |
-| 4 | 散点图（x=周转天数、y=售罄率、气泡=库存金额、色=riskBand） | 阶段 3 |
-| 5 | 下钻：点选门店 → 低库存明细 | 阶段 4 |
+| 1 | 接口 + 纯函数单测 | **已完成**（`inventory-health.ts` 17 条用例） |
+| 2 | 覆盖度字段 `coverage` | **已完成**（接口返回，前端降级待接） |
+| 3 | 补齐库存 seed | **已完成**（50 店 / 600 条库存） |
+| 4 | 散点图（x=周转天数、y=售罄率、气泡=库存金额、色=riskBand） | 待做 |
+| 5 | 下钻：点选门店 → 低库存明细 | 待做 |
 
-阶段 3 已完成，因此 4 可以直接做。仍需保留 `coverage` 字段与降级逻辑——门店新建时库存可能为空，覆盖度会临时下降。
+### 实测结果（2026-12-04，staging 库，owner / month）
+
+```
+coverage = { storesInScope: 50, storesWithInventory: 50, storesWithSales: 50, complete: true }
+totals   = { inventoryValue: 525006.9, unitsStock: 33847, unitsSold: 2084,
+             skuCount: 12, lowStockCount: 165, outOfStockCount: 31,
+             sellThrough: 5.8, turnoverDays: 65.8, slowMoverCount: 167 }
+```
+
+与 `/api/dashboard` 的 `operations` 对账：`inventoryValue` 525,006.90、`turnoverDays` 65.8、`sellThrough` 5.8 三项一致。
+
+权限实测：店长账号只返回 S001 一条；查 `storeId=S005` 返回 403；owner 查 S005 返回单条。
+
+仍需保留 `coverage` 与降级逻辑——门店新建时库存可能为空，覆盖度会临时下降。
 
 
 ## 6. 边界与错误处理矩阵
