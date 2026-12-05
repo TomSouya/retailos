@@ -478,11 +478,12 @@ export class AnalyticsService {
   async dashboard(
     actor: Actor,
     rangeInput?: string,
-    options: { month?: string; year?: string } = {},
+    options: { month?: string; year?: string; storeId?: string } = {},
   ) {
     const range = this.normalizeRange(rangeInput)
     const period = this.resolvePeriod({ range, ...options })
-    const ctx = await this.collect(actor, period)
+    // 门店下钻：传入 storeId 后所有指标按该店重算；越权由 collect 抛 403
+    const ctx = await this.collect(actor, period, options.storeId)
     const current = this.metrics(ctx.current)
     const previous = this.metrics(ctx.previous)
     const memberShare = this.memberShare(ctx.current)
