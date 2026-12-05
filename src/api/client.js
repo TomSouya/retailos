@@ -19,6 +19,63 @@ export function getCurrentTraceId() {
   return currentTraceId
 }
 
+let refreshToken = ''
+let refreshing = null
+
+export function setRefreshToken(token) {
+  refreshToken = token || ''
+}
+
+export function getRefreshToken() {
+  return refreshToken
+}
+
+/**
+ * 带一次自动续期的请求：
+ * 401 且有 refresh token 时刷新 access，再重放原请求一次；
+ * 并发 401 共用同一次刷新，避免刷新风暴。
+ */
+async function request(url, init = {}) {
+  let response = await fetch(url, init)
+
+  if (response.status === 401 && refreshToken && authToken) {
+    if (!refreshing) {
+      refreshing = fetch(`${API_BASE_URL}/api/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken }),
+      })
+        .then(async (result) => {
+          if (!result.ok) throw new Error('refresh rejected')
+          const data = await result.json()
+          authToken = data.token
+          refreshToken = data.refreshToken || refreshToken
+          // 同步给 store/localStorage；避免 store 仍持有旧 token
+          window.dispatchEvent(
+            new CustomEvent('retailos:token-refreshed', {
+              detail: { token: authToken, refreshToken },
+            }),
+          )
+          return data
+        })
+        .finally(() => {
+          refreshing = null
+        })
+    }
+
+    try {
+      await refreshing
+      const headers = new Headers(init.headers || {})
+      headers.set('Authorization', `Bearer ${authToken}`)
+      response = await fetch(url, { ...init, headers })
+    } catch {
+      // 刷新失败：交给 parseResponse 走原有清理会话逻辑
+    }
+  }
+
+  return response
+}
+
 function authHeaders(extra = {}) {
   return {
     ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
@@ -66,12 +123,12 @@ export async function logoutRequest() {
 }
 
 export async function fetchHealth() {
-  const response = await fetch(`${API_BASE_URL}/api/health`)
+  const response = await request(`${API_BASE_URL}/api/health`)
   return parseResponse(response)
 }
 
 export async function fetchApprovals() {
-  const response = await fetch(`${API_BASE_URL}/api/approvals`, {
+  const response = await request(`${API_BASE_URL}/api/approvals`, {
     headers: authHeaders(),
   })
   const body = await parseResponse(response)
@@ -79,7 +136,7 @@ export async function fetchApprovals() {
 }
 
 export async function createApproval(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/approvals`, {
+  const response = await request(`${API_BASE_URL}/api/approvals`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -88,7 +145,7 @@ export async function createApproval(payload) {
 }
 
 export async function decideApproval(id, decision) {
-  const response = await fetch(`${API_BASE_URL}/api/approvals/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/approvals/${id}`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ decision }),
@@ -97,7 +154,7 @@ export async function decideApproval(id, decision) {
 }
 
 export async function fetchAudit() {
-  const response = await fetch(`${API_BASE_URL}/api/audit`, {
+  const response = await request(`${API_BASE_URL}/api/audit`, {
     headers: authHeaders(),
   })
   const body = await parseResponse(response)
@@ -116,7 +173,7 @@ function queryString(params = {}) {
 }
 
 export async function fetchCategories() {
-  const response = await fetch(`${API_BASE_URL}/api/categories`, {
+  const response = await request(`${API_BASE_URL}/api/categories`, {
     headers: authHeaders(),
   })
   const body = await parseResponse(response)
@@ -124,7 +181,7 @@ export async function fetchCategories() {
 }
 
 export async function createCategory(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/categories`, {
+  const response = await request(`${API_BASE_URL}/api/categories`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -133,7 +190,7 @@ export async function createCategory(payload) {
 }
 
 export async function updateCategory(id, payload) {
-  const response = await fetch(`${API_BASE_URL}/api/categories/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/categories/${id}`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -142,7 +199,7 @@ export async function updateCategory(id, payload) {
 }
 
 export async function fetchProducts(params = {}) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/products${queryString(params)}`,
     { headers: authHeaders() },
   )
@@ -151,7 +208,7 @@ export async function fetchProducts(params = {}) {
 }
 
 export async function createProduct(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/products`, {
+  const response = await request(`${API_BASE_URL}/api/products`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -160,7 +217,7 @@ export async function createProduct(payload) {
 }
 
 export async function updateProduct(id, payload) {
-  const response = await fetch(`${API_BASE_URL}/api/products/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/products/${id}`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -169,7 +226,7 @@ export async function updateProduct(id, payload) {
 }
 
 export async function toggleProduct(id, status) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/products/${id}/status`,
     {
       method: 'PATCH',
@@ -181,7 +238,7 @@ export async function toggleProduct(id, status) {
 }
 
 export async function fetchSuppliers() {
-  const response = await fetch(`${API_BASE_URL}/api/suppliers`, {
+  const response = await request(`${API_BASE_URL}/api/suppliers`, {
     headers: authHeaders(),
   })
   const body = await parseResponse(response)
@@ -189,7 +246,7 @@ export async function fetchSuppliers() {
 }
 
 export async function createSupplier(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/suppliers`, {
+  const response = await request(`${API_BASE_URL}/api/suppliers`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -198,7 +255,7 @@ export async function createSupplier(payload) {
 }
 
 export async function updateSupplier(id, payload) {
-  const response = await fetch(`${API_BASE_URL}/api/suppliers/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/suppliers/${id}`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -207,7 +264,7 @@ export async function updateSupplier(id, payload) {
 }
 
 export async function fetchPurchaseOrders(params = {}) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/purchase-orders${queryString(params)}`,
     { headers: authHeaders() },
   )
@@ -216,7 +273,7 @@ export async function fetchPurchaseOrders(params = {}) {
 }
 
 export async function createPurchaseOrder(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/purchase-orders`, {
+  const response = await request(`${API_BASE_URL}/api/purchase-orders`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -225,7 +282,7 @@ export async function createPurchaseOrder(payload) {
 }
 
 export async function updatePurchaseOrder(id, payload) {
-  const response = await fetch(`${API_BASE_URL}/api/purchase-orders/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/purchase-orders/${id}`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -234,7 +291,7 @@ export async function updatePurchaseOrder(id, payload) {
 }
 
 export async function transitionPurchaseOrder(id, action) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/purchase-orders/${id}/${action}`,
     {
       method: 'PATCH',
@@ -245,7 +302,7 @@ export async function transitionPurchaseOrder(id, action) {
 }
 
 export async function fetchSalesOrders(params = {}) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/orders${queryString(params)}`,
     { headers: authHeaders() },
   )
@@ -253,14 +310,14 @@ export async function fetchSalesOrders(params = {}) {
 }
 
 export async function fetchSalesOrder(id) {
-  const response = await fetch(`${API_BASE_URL}/api/orders/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/orders/${id}`, {
     headers: authHeaders(),
   })
   return parseResponse(response)
 }
 
 export async function refundSalesOrder(id, payload = {}) {
-  const response = await fetch(`${API_BASE_URL}/api/orders/${id}/refund`, {
+  const response = await request(`${API_BASE_URL}/api/orders/${id}/refund`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -269,7 +326,7 @@ export async function refundSalesOrder(id, payload = {}) {
 }
 
 export async function fetchInventory(params = {}) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/inventory${queryString(params)}`,
     { headers: authHeaders() },
   )
@@ -278,7 +335,7 @@ export async function fetchInventory(params = {}) {
 }
 
 export async function fetchStockMovements(params = {}) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/stock-movements${queryString(params)}`,
     { headers: authHeaders() },
   )
@@ -287,7 +344,7 @@ export async function fetchStockMovements(params = {}) {
 }
 
 export async function adjustInventory(sku, payload) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/inventory/${encodeURIComponent(sku)}/adjust`,
     {
       method: 'PATCH',
@@ -299,7 +356,7 @@ export async function adjustInventory(sku, payload) {
 }
 
 export async function fetchStores() {
-  const response = await fetch(`${API_BASE_URL}/api/stores`, {
+  const response = await request(`${API_BASE_URL}/api/stores`, {
     headers: authHeaders(),
   })
   const body = await parseResponse(response)
@@ -307,7 +364,7 @@ export async function fetchStores() {
 }
 
 export async function createStore(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/stores`, {
+  const response = await request(`${API_BASE_URL}/api/stores`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -316,14 +373,14 @@ export async function createStore(payload) {
 }
 
 export async function fetchStore(id) {
-  const response = await fetch(`${API_BASE_URL}/api/stores/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/stores/${id}`, {
     headers: authHeaders(),
   })
   return parseResponse(response)
 }
 
 export async function updateStore(id, payload) {
-  const response = await fetch(`${API_BASE_URL}/api/stores/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/stores/${id}`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -332,7 +389,7 @@ export async function updateStore(id, payload) {
 }
 
 export async function fetchMembers(params = {}) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/members${queryString(params)}`,
     { headers: authHeaders() },
   )
@@ -340,7 +397,7 @@ export async function fetchMembers(params = {}) {
 }
 
 export async function createMember(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/members`, {
+  const response = await request(`${API_BASE_URL}/api/members`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -349,7 +406,7 @@ export async function createMember(payload) {
 }
 
 export async function recalculateMemberPoints() {
-  const response = await fetch(`${API_BASE_URL}/api/members/points/recalculate`, {
+  const response = await request(`${API_BASE_URL}/api/members/points/recalculate`, {
     method: 'POST',
     headers: authHeaders(),
   })
@@ -357,14 +414,14 @@ export async function recalculateMemberPoints() {
 }
 
 export async function fetchMember(id) {
-  const response = await fetch(`${API_BASE_URL}/api/members/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/members/${id}`, {
     headers: authHeaders(),
   })
   return parseResponse(response)
 }
 
 export async function updateMember(id, payload) {
-  const response = await fetch(`${API_BASE_URL}/api/members/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/members/${id}`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -373,7 +430,7 @@ export async function updateMember(id, payload) {
 }
 
 export async function fetchStocktakes(params = {}) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/stocktakes${queryString(params)}`,
     { headers: authHeaders() },
   )
@@ -381,7 +438,7 @@ export async function fetchStocktakes(params = {}) {
 }
 
 export async function fetchStocktake(id) {
-  const response = await fetch(`${API_BASE_URL}/api/stocktakes/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/stocktakes/${id}`, {
     headers: authHeaders(),
   })
   return parseResponse(response)
@@ -389,7 +446,7 @@ export async function fetchStocktake(id) {
 
 
 export async function createStocktake(body) {
-  const response = await fetch(`${API_BASE_URL}/api/stocktakes`, {
+  const response = await request(`${API_BASE_URL}/api/stocktakes`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(body),
@@ -398,7 +455,7 @@ export async function createStocktake(body) {
 }
 
 export async function recordStocktake(id, items) {
-  const response = await fetch(`${API_BASE_URL}/api/stocktakes/${id}/items`, {
+  const response = await request(`${API_BASE_URL}/api/stocktakes/${id}/items`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ items }),
@@ -407,7 +464,7 @@ export async function recordStocktake(id, items) {
 }
 
 export async function submitStocktake(id) {
-  const response = await fetch(`${API_BASE_URL}/api/stocktakes/${id}/submit`, {
+  const response = await request(`${API_BASE_URL}/api/stocktakes/${id}/submit`, {
     method: 'POST',
     headers: authHeaders(),
   })
@@ -415,7 +472,7 @@ export async function submitStocktake(id) {
 }
 
 export async function fetchDashboard(range = 'week', options = {}) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/dashboard${queryString({ range, ...options })}`,
     { headers: authHeaders() },
   )
@@ -423,7 +480,7 @@ export async function fetchDashboard(range = 'week', options = {}) {
 }
 
 export async function fetchInventoryHealth(options = {}) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/dashboard/inventory-health${queryString(options)}`,
     { headers: authHeaders() },
   )
@@ -431,7 +488,7 @@ export async function fetchInventoryHealth(options = {}) {
 }
 
 export async function downloadCsv(path, fallbackName = 'retailos-export.csv') {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await request(`${API_BASE_URL}${path}`, {
     headers: authHeaders(),
   })
   if (!response.ok) {
@@ -455,7 +512,7 @@ export async function downloadCsv(path, fallbackName = 'retailos-export.csv') {
 }
 
 export async function fetchSystemUsers() {
-  const response = await fetch(`${API_BASE_URL}/api/system/users`, {
+  const response = await request(`${API_BASE_URL}/api/system/users`, {
     headers: authHeaders(),
   })
   const body = await parseResponse(response)
@@ -463,14 +520,14 @@ export async function fetchSystemUsers() {
 }
 
 export async function fetchSystemRoles() {
-  const response = await fetch(`${API_BASE_URL}/api/system/roles`, {
+  const response = await request(`${API_BASE_URL}/api/system/roles`, {
     headers: authHeaders(),
   })
   return parseResponse(response)
 }
 
 export async function createSystemRole(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/system/roles`, {
+  const response = await request(`${API_BASE_URL}/api/system/roles`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -479,7 +536,7 @@ export async function createSystemRole(payload) {
 }
 
 export async function updateSystemRole(key, payload) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/system/roles/${encodeURIComponent(key)}`,
     {
       method: 'PATCH',
@@ -491,7 +548,7 @@ export async function updateSystemRole(key, payload) {
 }
 
 export async function deleteSystemRole(key) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/system/roles/${encodeURIComponent(key)}`,
     {
       method: 'DELETE',
@@ -502,7 +559,7 @@ export async function deleteSystemRole(key) {
 }
 
 export async function updateSystemUser(id, payload) {
-  const response = await fetch(`${API_BASE_URL}/api/system/users/${id}`, {
+  const response = await request(`${API_BASE_URL}/api/system/users/${id}`, {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -511,7 +568,7 @@ export async function updateSystemUser(id, payload) {
 }
 
 export async function createSystemUser(payload) {
-  const response = await fetch(`${API_BASE_URL}/api/system/users`, {
+  const response = await request(`${API_BASE_URL}/api/system/users`, {
     method: 'POST',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(payload),
@@ -520,7 +577,7 @@ export async function createSystemUser(payload) {
 }
 
 export async function resetSystemUserPassword(id, password) {
-  const response = await fetch(
+  const response = await request(
     `${API_BASE_URL}/api/system/users/${id}/password`,
     {
       method: 'PATCH',
