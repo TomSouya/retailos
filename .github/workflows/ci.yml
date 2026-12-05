@@ -196,6 +196,7 @@ jobs:
           npm run e2e:phase3
           npm run e2e:concurrency
           npm run e2e:stocktake
+          npm run e2e:token-refresh
 
       - name: Upload e2e artifacts
         if: failure()

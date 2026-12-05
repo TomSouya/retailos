@@ -6,6 +6,7 @@ import {
   logoutRequest,
   refreshRequest,
   setAuthToken,
+  setRefreshToken,
 } from '@/api/client'
 
 const ROLE_STORAGE_KEY = 'retailos.auth.role'
@@ -145,6 +146,12 @@ export const useAuthStore = defineStore('auth', () => {
   if (token.value) {
     setAuthToken(token.value)
   }
+  if (refreshToken.value) {
+    setRefreshToken(refreshToken.value)
+  }
+  if (refreshToken.value) {
+    setRefreshToken(refreshToken.value)
+  }
 
   const user = computed(() => {
     if (remoteUser.value) {
@@ -204,6 +211,7 @@ export const useAuthStore = defineStore('auth', () => {
     remoteUser.value = data.user
     roleKey.value = data.user.key
     setAuthToken(data.token)
+    setRefreshToken(data.refreshToken || '')
     localStorage.setItem(
       SESSION_STORAGE_KEY,
       JSON.stringify({
@@ -252,6 +260,7 @@ export const useAuthStore = defineStore('auth', () => {
     refreshToken.value = ''
     remoteUser.value = null
     setAuthToken('')
+    setRefreshToken('')
     localStorage.removeItem(ROLE_STORAGE_KEY)
     localStorage.removeItem(SESSION_STORAGE_KEY)
   }
@@ -281,5 +290,6 @@ export const useAuthStore = defineStore('auth', () => {
     loginWithCredentials,
     logout,
     renewSession,
+    applySession,
   }
 })

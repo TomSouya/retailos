@@ -62,12 +62,31 @@
 node scripts/verify-session.mjs --base=http://127.0.0.1:8080
 # → SESSION_VERIFY PASS（8 项）
 
+# 前端 401 自动续期（篡改 access token 后页面无感恢复）
+node scripts/verify-token-refresh.mjs --base=http://127.0.0.1:8080
+# → TOKEN_REFRESH PASS（4 项）
+
 # 构建号一致性
 curl -s http://127.0.0.1:8080/api/health/live | jq -r .build
 ```
 
-## 6. 已知限制
+## 6. 前端自动续期（2026-12-05 补齐）
 
-- 前端遇到 401 时**不会自动重试原请求**：只做「清理会话 + 跳登录」，`renewSession()` 已导出但未接入请求层重试。要做得彻底，需要把 `fetch` 封装成「401 → refresh → 重放一次」的拦截器。
+`src/api/client.js` 的 `request()` 包装所有业务请求：
+
+```
+401 + 有 refreshToken → 刷新 access（并发共用一次）
+                     → 用新令牌重放原请求一次
+                     → 仍失败才派发 retailos:unauthorized 清理会话
+```
+
+刷新成功后派发 `retailos:token-refreshed`，`main.js` 监听并同步 store + localStorage——否则 UI 还持有旧 token，下一次刷新页面又退回 401。
+
+实测：把 localStorage 的 `token` 改成 `tampered.invalid.token` 后 reload，页面正常显示且 localStorage 写回了新令牌，无 JS 异常。
+
+## 7. 已知限制
+
+- 401 自动续期只重放**一次**：若重放后仍是 401，则按既有逻辑清理会话并跳登录，不做无限重试。
+- 并发 401 共用一次 refresh（`refreshing` 单例），避免刷新风暴；但刷新期间的其他请求会各自等待同一次结果。
 - access token 仍是无状态 JWT，`token_version` 校验要查库，高并发下每次请求多一次主键查询（当前 P95 影响 < 5ms，未优化）。
 - `/api/metrics` 默认无鉴权（仅 `METRICS_TOKEN` 可选），生产环境应绑定内网或强制令牌。
