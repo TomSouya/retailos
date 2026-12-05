@@ -89,4 +89,5 @@ curl -s http://127.0.0.1:8080/api/health/live | jq -r .build
 - 401 自动续期只重放**一次**：若重放后仍是 401，则按既有逻辑清理会话并跳登录，不做无限重试。
 - 并发 401 共用一次 refresh（`refreshing` 单例），避免刷新风暴；但刷新期间的其他请求会各自等待同一次结果。
 - access token 仍是无状态 JWT，`token_version` 校验要查库，高并发下每次请求多一次主键查询（当前 P95 影响 < 5ms，未优化）。
-- `/api/metrics` 默认无鉴权（仅 `METRICS_TOKEN` 可选），生产环境应绑定内网或强制令牌。
+- `/api/metrics` 默认无鉴权（仅 `METRICS_TOKEN` 可选），生产环境应绑定内网或强制令牌；
+- 驾驶舱缓存 TTL 5s（stale-while-revalidate），数据延迟最多 5s + 刷新时长；Redis 不可用时自动降级直查，此时 500 店会退回秒级响应。

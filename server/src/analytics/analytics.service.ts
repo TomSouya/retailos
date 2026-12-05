@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common'
+import { cachedDashboard, dashboardCacheKey } from '../common/dashboard-cache'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, MoreThanOrEqual, Repository } from 'typeorm'
 import { InventoryItemEntity } from '../database/entities/inventory-item.entity'
@@ -476,6 +477,16 @@ export class AnalyticsService {
   }
 
   async dashboard(
+    actor: Actor,
+    rangeInput?: string,
+    options: { month?: string; year?: string; storeId?: string } = {},
+  ) {
+    const key = dashboardCacheKey(actor, rangeInput, options)
+    return cachedDashboard(key, () => this.computeDashboard(actor, rangeInput, options))
+  }
+
+  /** 未命中缓存时的真实聚合逻辑 */
+  private async computeDashboard(
     actor: Actor,
     rangeInput?: string,
     options: { month?: string; year?: string; storeId?: string } = {},
