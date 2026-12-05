@@ -8,6 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
 import * as bcrypt from 'bcryptjs'
 import { randomUUID } from 'node:crypto'
+import { hasPermission } from '../domain/permissions'
 import { AuditService } from '../audit/audit.service'
 import { PermissionService } from '../auth/permission.service'
 import { RoleEntity } from '../database/entities/role.entity'
@@ -62,9 +63,11 @@ function formatDateTime(date?: Date | null) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-function ensureOwner(actor: Actor) {
-  if (actor?.key !== 'owner') {
-    throw new ForbiddenException('只有企业老板可以管理系统账号')
+// 早期实现硬编码只认 owner，导致新增的超级管理员无法接管系统管理。
+// 改为权限点驱动：谁被授予 system.accounts 谁就能管。
+function ensureSystemAdmin(actor: Actor) {
+  if (!hasPermission(actor, 'system.accounts')) {
+    throw new ForbiddenException('当前角色无权管理系统账号')
   }
 }
 
@@ -103,7 +106,7 @@ export class SystemService {
   }
 
   async listUsers(actor: Actor) {
-    ensureOwner(actor)
+    ensureSystemAdmin(actor)
     const [users, names] = await Promise.all([
       this.usersRepository.find({ order: { createdAt: 'ASC' } }),
       this.roleNames(),
@@ -115,7 +118,7 @@ export class SystemService {
   }
 
   async listRoles(actor: Actor) {
-    ensureOwner(actor)
+    ensureSystemAdmin(actor)
     const [roles, users] = await Promise.all([
       this.rolesRepository.find(),
       this.usersRepository.find(),
@@ -154,7 +157,7 @@ export class SystemService {
       permissions?: string[]
     },
   ) {
-    ensureOwner(actor)
+    ensureSystemAdmin(actor)
 
     const key = String(body.key || '').trim().toLowerCase()
     if (!/^[a-z][a-z0-9_]{1,31}$/.test(key)) {
@@ -212,7 +215,7 @@ export class SystemService {
       resetDefaults?: boolean
     },
   ) {
-    ensureOwner(actor)
+    ensureSystemAdmin(actor)
     if (key === 'owner') {
       throw new BadRequestException('企业老板角色固定为超级管理员，不可修改')
     }
@@ -270,7 +273,7 @@ export class SystemService {
   }
 
   async deleteRole(actor: Actor, key: string) {
-    ensureOwner(actor)
+    ensureSystemAdmin(actor)
     if (ROLE_ORDER.includes(key)) {
       throw new BadRequestException('系统内置角色不能删除')
     }
@@ -310,7 +313,7 @@ export class SystemService {
       storeId?: string
     },
   ) {
-    ensureOwner(actor)
+    ensureSystemAdmin(actor)
 
     const username = String(body.username || '').trim()
     const name = String(body.name || '').trim()
@@ -393,7 +396,7 @@ export class SystemService {
     id: string,
     passwordInput: string,
   ) {
-    ensureOwner(actor)
+    ensureSystemAdmin(actor)
 
     const password = String(passwordInput || '')
     ensurePasswordPolicy(password)
@@ -425,7 +428,7 @@ export class SystemService {
     id: string,
     body: { status?: string; roleKey?: string; storeId?: string },
   ) {
-    ensureOwner(actor)
+    ensureSystemAdmin(actor)
     if (body.status === undefined && body.roleKey === undefined) {
       throw new BadRequestException('没有需要更新的内容')
     }

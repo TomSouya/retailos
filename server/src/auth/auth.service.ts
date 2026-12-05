@@ -51,6 +51,27 @@ const ROLE_SEED = [
     scopeType: 'region',
     description: '库存、出入库与采购到货验收',
   },
+  {
+    key: 'super_admin',
+    name: '超级管理员',
+    builtin: 1,
+    scopeType: 'global',
+    description: '系统配置、账号与角色、审计，业务模块只读',
+  },
+  {
+    key: 'cashier',
+    name: '收银员',
+    builtin: 1,
+    scopeType: 'store',
+    description: '本店订单、退款申请与会员登记',
+  },
+  {
+    key: 'buyer',
+    name: '采购员',
+    builtin: 1,
+    scopeType: 'global',
+    description: '采购单、供应商维护与到货跟进',
+  },
 ]
 
 const USER_SEED = [
@@ -86,6 +107,30 @@ const USER_SEED = [
     storeId: null,
     scope: '华东中心仓',
   },
+  {
+    username: 'superadmin',
+    name: '苏牧',
+    roleKey: 'super_admin',
+    region: '全国',
+    storeId: null,
+    scope: '系统管理 · 全国',
+  },
+  {
+    username: 'cashier',
+    name: '许宁',
+    roleKey: 'cashier',
+    region: '华东',
+    storeId: 'S003',
+    scope: '星辰生活 · 浦东店',
+  },
+  {
+    username: 'buyer',
+    name: '程野',
+    roleKey: 'buyer',
+    region: '全国',
+    storeId: null,
+    scope: '全国采购',
+  },
 ]
 
 @Injectable()
@@ -100,18 +145,26 @@ export class AuthService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    const roleCount = await this.rolesRepository.count()
-    if (roleCount === 0) {
+    // 增量补种：只补缺失的角色/账号，不覆盖已存在的密码与自定义配置。
+    // 早期实现是「表为空才种」，导致新增角色无法进入已上线的库。
+    const existingRoles = await this.rolesRepository.find()
+    const knownRoleKeys = new Set(existingRoles.map((role) => role.key))
+    const missingRoles = ROLE_SEED.filter((role) => !knownRoleKeys.has(role.key))
+    if (missingRoles.length) {
       await this.rolesRepository.save(
-        ROLE_SEED.map((role) => this.rolesRepository.create(role)),
+        missingRoles.map((role) => this.rolesRepository.create(role)),
       )
     }
 
-    const userCount = await this.usersRepository.count()
-    if (userCount === 0) {
+    const existingUsers = await this.usersRepository.find()
+    const knownUsernames = new Set(existingUsers.map((user) => user.username))
+    const missingUsers = USER_SEED.filter(
+      (user) => !knownUsernames.has(user.username),
+    )
+    if (missingUsers.length) {
       const passwordHash = await bcrypt.hash(DEMO_PASSWORD, 10)
       await this.usersRepository.save(
-        USER_SEED.map((user) =>
+        missingUsers.map((user) =>
           this.usersRepository.create({
             id: randomUUID(),
             username: user.username,
