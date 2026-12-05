@@ -12,6 +12,8 @@ import { SalesOrderEntity } from './sales-order.entity'
 import { SalesOrderItemEntity } from './sales-order-item.entity'
 import { InventoryItemEntity } from './inventory-item.entity'
 import { StockMovementEntity } from './stock-movement.entity'
+import { StocktakeEntity } from './stocktake.entity'
+import { StocktakeItemEntity } from './stocktake-item.entity'
 import { StoreEntity } from './store.entity'
 import { MemberEntity } from './member.entity'
 
@@ -30,6 +32,8 @@ export const ENTITIES = [
   SalesOrderItemEntity,
   InventoryItemEntity,
   StockMovementEntity,
+  StocktakeEntity,
+  StocktakeItemEntity,
   StoreEntity,
   MemberEntity,
 ]

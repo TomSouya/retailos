@@ -28,6 +28,7 @@ import { OrdersController } from './orders/orders.controller'
 import { OrdersService } from './orders/orders.service'
 import { InventoryController } from './inventory/inventory.controller'
 import { InventoryService } from './inventory/inventory.service'
+import { StocktakeService } from './inventory/stocktake.service'
 import { StoresController } from './stores/stores.controller'
 import { StoresService } from './stores/stores.service'
 import { MembersController } from './members/members.controller'
@@ -48,6 +49,8 @@ import { SalesOrderEntity } from './database/entities/sales-order.entity'
 import { SalesOrderItemEntity } from './database/entities/sales-order-item.entity'
 import { InventoryItemEntity } from './database/entities/inventory-item.entity'
 import { StockMovementEntity } from './database/entities/stock-movement.entity'
+import { StocktakeEntity } from './database/entities/stocktake.entity'
+import { StocktakeItemEntity } from './database/entities/stocktake-item.entity'
 import { StoreEntity } from './database/entities/store.entity'
 import { MemberEntity } from './database/entities/member.entity'
 import { ENTITIES } from './database/entities'
@@ -101,6 +104,8 @@ import { MIGRATIONS } from './database/migrations'
       SalesOrderItemEntity,
       InventoryItemEntity,
       StockMovementEntity,
+      StocktakeEntity,
+      StocktakeItemEntity,
       StoreEntity,
       MemberEntity,
     ]),
@@ -135,6 +140,7 @@ import { MIGRATIONS } from './database/migrations'
     ProcurementService,
     OrdersService,
     InventoryService,
+    StocktakeService,
     StoresService,
     MembersService,
     DemoOrdersSeeder,

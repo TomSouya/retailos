@@ -21,6 +21,7 @@ const TYPE_LABELS = {
   purchase_received: '采购入库',
   replenishment_out: '补货出库',
   adjustment: '库存调整',
+  stocktake: '盘点调整',
 }
 
 const MOVEMENT_SEED = [

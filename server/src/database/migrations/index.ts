@@ -12,6 +12,7 @@ import { AuditTrace1700000010000 } from './1700000010000-AuditTrace'
 import { LoginSecurity1700000011000 } from './1700000011000-LoginSecurity'
 import { PurchaseOrderSource1700000012000 } from './1700000012000-PurchaseOrderSource'
 import { PiiEncryption1700000013000 } from './1700000013000-PiiEncryption'
+import { Stocktake1700000014000 } from './1700000014000-Stocktake'
 
 export const MIGRATIONS = [
   InitialSchema1700000000000,
@@ -28,4 +29,5 @@ export const MIGRATIONS = [
   LoginSecurity1700000011000,
   PurchaseOrderSource1700000012000,
   PiiEncryption1700000013000,
+  Stocktake1700000014000,
 ]

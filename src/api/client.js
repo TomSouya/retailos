@@ -372,6 +372,48 @@ export async function updateMember(id, payload) {
   return parseResponse(response)
 }
 
+export async function fetchStocktakes(params = {}) {
+  const response = await fetch(
+    `${API_BASE_URL}/api/stocktakes${queryString(params)}`,
+    { headers: authHeaders() },
+  )
+  return parseResponse(response)
+}
+
+export async function fetchStocktake(id) {
+  const response = await fetch(`${API_BASE_URL}/api/stocktakes/${id}`, {
+    headers: authHeaders(),
+  })
+  return parseResponse(response)
+}
+
+
+export async function createStocktake(body) {
+  const response = await fetch(`${API_BASE_URL}/api/stocktakes`, {
+    method: 'POST',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  })
+  return parseResponse(response)
+}
+
+export async function recordStocktake(id, items) {
+  const response = await fetch(`${API_BASE_URL}/api/stocktakes/${id}/items`, {
+    method: 'PATCH',
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ items }),
+  })
+  return parseResponse(response)
+}
+
+export async function submitStocktake(id) {
+  const response = await fetch(`${API_BASE_URL}/api/stocktakes/${id}/submit`, {
+    method: 'POST',
+    headers: authHeaders(),
+  })
+  return parseResponse(response)
+}
+
 export async function fetchDashboard(range = 'week', options = {}) {
   const response = await fetch(
     `${API_BASE_URL}/api/dashboard${queryString({ range, ...options })}`,
