@@ -1,5 +1,10 @@
 <script setup>
 import { computed, markRaw, onMounted, onUnmounted, ref } from 'vue'
+
+// 镜像构建时通过 --build-arg BUILD_SHA 注入；用于核对线上跑的到底是哪次构建
+const buildSha = import.meta.env.VITE_BUILD_SHA || ''
+
+// 镜像构建时通过 --build-arg BUILD_SHA 注入；用于核对线上跑的到底是哪次构建
 import {
   Box,
   DataLine,
@@ -142,6 +147,7 @@ const visibleGroups = computed(() =>
       <div class="sidebar-scope">
         数据范围 · {{ auth.user?.scope }}
       </div>
+      <div v-if="buildSha" class="sidebar-build">build {{ buildSha }}</div>
     </div>
   </aside>
 </template>
@@ -269,6 +275,22 @@ const visibleGroups = computed(() =>
 .sidebar-note span {
   color: rgba(245, 247, 250, 0.46);
   font-size: 11px;
+}
+
+.sidebar-build {
+  margin-top: 6px;
+  color: rgba(245, 247, 250, 0.35);
+  font-size: 10px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  letter-spacing: 0.02em;
+}
+
+.sidebar-build {
+  margin-top: 6px;
+  color: rgba(245, 247, 250, 0.35);
+  font-size: 10px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  letter-spacing: 0.02em;
 }
 
 .sidebar-scope {

@@ -22,6 +22,17 @@ export class AuthController {
     return this.authService.login(body.username, body.password)
   }
 
+  @Post('refresh')
+  async refresh(@Body() body: { refreshToken?: string }) {
+    return this.authService.refresh(body?.refreshToken || '')
+  }
+
+  @Post('logout')
+  @UseGuards(JwtAuthGuard)
+  async logout(@Req() request: any) {
+    return this.authService.logout(request.userId)
+  }
+
   @Get('me')
   @UseGuards(JwtAuthGuard)
   me(@Req() request: any) {

@@ -48,6 +48,23 @@ export async function loginRequest(username, password) {
   return parseResponse(response)
 }
 
+export async function refreshRequest(refreshToken) {
+  const response = await fetch(`${API_BASE_URL}/api/auth/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken }),
+  })
+  return parseResponse(response)
+}
+
+export async function logoutRequest() {
+  const response = await fetch(`${API_BASE_URL}/api/auth/logout`, {
+    method: 'POST',
+    headers: authHeaders(),
+  })
+  return parseResponse(response)
+}
+
 export async function fetchHealth() {
   const response = await fetch(`${API_BASE_URL}/api/health`)
   return parseResponse(response)

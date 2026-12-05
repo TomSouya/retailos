@@ -29,6 +29,8 @@ export class AppController {
     return {
       service: 'retailos-server',
       version: process.env.npm_package_version || '1.0.0',
+      // 部署后可用 /api/health 与页面角标比对，确认跑的是哪次构建
+      build: process.env.BUILD_SHA || 'dev',
       uptimeSec: Math.round(process.uptime()),
       time: new Date().toISOString(),
     }
