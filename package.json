@@ -19,6 +19,7 @@
     "e2e:phase2": "node scripts/run-e2e-clean.mjs scripts/verify-phase2.mjs",
     "e2e:phase3": "node scripts/run-e2e-clean.mjs scripts/verify-phase3.mjs",
     "e2e:concurrency": "node scripts/run-e2e-clean.mjs scripts/verify-concurrency.mjs",
+    "e2e:stocktake": "node scripts/verify-stocktake.mjs",
     "verify:agent": "node scripts/verify-agent-contracts.mjs",
     "check:arch": "node scripts/check-architecture.mjs",
     "check:secrets": "node scripts/check-secrets.mjs",

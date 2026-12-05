@@ -551,6 +551,10 @@ function exportData() {
             :total="filteredMovements.length"
           />
         </el-tab-pane>
+
+        <el-tab-pane label="库存盘点" name="stocktake">
+          <StocktakePanel />
+        </el-tab-pane>
       </el-tabs>
     </section>
 
