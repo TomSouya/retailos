@@ -251,9 +251,79 @@ export class AuthService implements OnModuleInit {
       sub: user.id,
       username: user.username,
       ver: user.tokenVersion || 0,
+      typ: 'access',
       actor,
     })
+    // refresh token 只用于换新 access token，有效期更长；guard 会拒绝它直接访问业务接口
+    const refreshToken = await this.jwtService.signAsync(
+      {
+        sub: user.id,
+        username: user.username,
+        ver: user.tokenVersion || 0,
+        typ: 'refresh',
+      },
+      { expiresIn: this.refreshTtl as any },
+    )
 
+    return {
+      token,
+      refreshToken,
+      user: {
+        ...actor,
+        username: user.username,
+        scopeType: scopeTypeOf(user.roleKey),
+        permissions: effectivePermissions(user.roleKey),
+      },
+    }
+  }
+
+  private get refreshTtl() {
+    return process.env.JWT_REFRESH_EXPIRES_IN || '7d'
+  }
+
+  /** 用 refresh token 换取新的 access token；令牌类型必须匹配 */
+  async refresh(refreshToken: string) {
+    if (!refreshToken) {
+      throw new UnauthorizedException('缺少刷新令牌')
+    }
+    let payload: any
+    try {
+      payload = await this.jwtService.verifyAsync(refreshToken)
+    } catch {
+      throw new UnauthorizedException('刷新令牌无效或已过期')
+    }
+    if (payload.typ !== 'refresh') {
+      throw new UnauthorizedException('令牌类型不正确')
+    }
+
+    const user = await this.usersRepository.findOne({
+      where: { id: payload.sub },
+    })
+    if (!user || user.status === 'disabled') {
+      throw new UnauthorizedException('账号已被停用，请联系企业管理员')
+    }
+    if (Number(payload.ver || 0) !== Number(user.tokenVersion || 0)) {
+      throw new UnauthorizedException('登录状态已失效，请重新登录')
+    }
+
+    const role = await this.rolesRepository.findOne({
+      where: { key: user.roleKey },
+    })
+    const actor: Actor = {
+      key: user.roleKey as RoleKey,
+      label: role?.name || user.roleKey,
+      name: user.name,
+      region: user.region,
+      storeId: user.storeId,
+      scope: user.scope,
+    }
+    const token = await this.jwtService.signAsync({
+      sub: user.id,
+      username: user.username,
+      ver: user.tokenVersion || 0,
+      typ: 'access',
+      actor,
+    })
     return {
       token,
       user: {
@@ -263,5 +333,17 @@ export class AuthService implements OnModuleInit {
         permissions: effectivePermissions(user.roleKey),
       },
     }
+  }
+
+  /**
+   * 登出：把 token_version 加一，所有已签发的 access / refresh token 立即失效。
+   * 仅清前端本地状态是不够的——令牌在过期前仍然可用。
+   */
+  async logout(userId: string) {
+    const user = await this.usersRepository.findOne({ where: { id: userId } })
+    if (!user) return { ok: true }
+    user.tokenVersion = Number(user.tokenVersion || 0) + 1
+    await this.usersRepository.save(user)
+    return { ok: true }
   }
 }

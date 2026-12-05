@@ -33,6 +33,11 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('登录已过期，请重新登录')
     }
 
+    // refresh token 只能用于 /api/auth/refresh，不能直接访问业务接口
+    if (payload.typ === 'refresh') {
+      throw new UnauthorizedException('请使用访问令牌')
+    }
+
     const user = await this.usersRepository.findOne({
       where: { id: payload.sub },
     })

@@ -1,7 +1,12 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { USE_REMOTE_API } from '@/api/config'
-import { loginRequest, setAuthToken } from '@/api/client'
+import {
+  loginRequest,
+  logoutRequest,
+  refreshRequest,
+  setAuthToken,
+} from '@/api/client'
 
 const ROLE_STORAGE_KEY = 'retailos.auth.role'
 const SESSION_STORAGE_KEY = 'retailos.auth.session'
@@ -134,6 +139,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   const roleKey = ref(savedRoleKey || '')
   const token = ref(session?.token || '')
+  const refreshToken = ref(session?.refreshToken || '')
   const remoteUser = ref(session?.user || null)
 
   if (token.value) {
@@ -194,12 +200,17 @@ export const useAuthStore = defineStore('auth', () => {
 
   function applySession(data) {
     token.value = data.token
+    refreshToken.value = data.refreshToken || ''
     remoteUser.value = data.user
     roleKey.value = data.user.key
     setAuthToken(data.token)
     localStorage.setItem(
       SESSION_STORAGE_KEY,
-      JSON.stringify({ token: data.token, user: data.user }),
+      JSON.stringify({
+        token: data.token,
+        refreshToken: data.refreshToken || '',
+        user: data.user,
+      }),
     )
     localStorage.setItem(ROLE_STORAGE_KEY, roleKey.value)
   }
@@ -232,12 +243,29 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logout() {
+    // 先通知服务端把 token_version 加一，否则本地清了、令牌在过期前仍可用
+    if (USE_REMOTE_API && token.value) {
+      logoutRequest().catch(() => {})
+    }
     roleKey.value = ''
     token.value = ''
+    refreshToken.value = ''
     remoteUser.value = null
     setAuthToken('')
     localStorage.removeItem(ROLE_STORAGE_KEY)
     localStorage.removeItem(SESSION_STORAGE_KEY)
+  }
+
+  /** 用 refresh token 换新的 access token，供 401 后自动续期 */
+  async function renewSession() {
+    if (!USE_REMOTE_API || !refreshToken.value) return false
+    try {
+      const data = await refreshRequest(refreshToken.value)
+      applySession(data)
+      return true
+    } catch {
+      return false
+    }
   }
 
   return {
@@ -252,5 +280,6 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     loginWithCredentials,
     logout,
+    renewSession,
   }
 })
