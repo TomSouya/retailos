@@ -58,6 +58,11 @@ try {
   await loginAs(page)
 
   // ---- 按日视图 ----
+  // 等数据真正回流：注脚依赖接口返回的 period.current，不能靠固定 sleep
+  await page.waitForFunction(
+    () => document.querySelector('.chart-note')?.textContent.includes('进行中'),
+    { timeout: 25000 },
+  )
   await page.screenshot({ path: path.join(shots, 'dashboard-day-desktop.png') })
   const dayState = await page.evaluate(() => ({
     subtitle: document.querySelector('.trend-card .card-subtitle')?.textContent.trim(),
@@ -107,7 +112,9 @@ try {
     }
   })
   assert(monthState.subtitle?.includes('自然月'), '按月视图副标题应为「按自然月」')
-  assert(monthState.note.includes('2026-10-04'), '说明里应给出数据起点 2026-10-04')
+  // 数据起点随演示数据重建而变，只校验格式存在，不写死具体日期
+  assert(/最早记录为 \d{4}-\d{2}-\d{2}/.test(monthState.note), '说明里应给出数据起点日期')
+  assert(/此前 \d+ 个月无销售记录/.test(monthState.note), '说明里应给出空月份数量')
   assert(monthState.note.includes('无销售记录'), '说明里应点明空月份是无记录而非为零')
   assert(monthState.note.includes('进行中'), '月视图应标注末柱为进行中的当月')
   assert(monthState.rangeDisabled, '按月视图下时间范围切换应禁用')
@@ -127,6 +134,36 @@ try {
     vw: window.innerWidth,
   }))
   assert(mobileOverflow.doc === mobileOverflow.vw, '手机端不应横向溢出')
+
+  // 门店下钻：点击门店名应带上 storeId，返回全国应清空
+  await page.evaluate(() => {
+    document.querySelector('.ranking-card .store-link')?.scrollIntoView({ block: 'center' })
+  })
+  await new Promise((r) => setTimeout(r, 300))
+  await page.click('.ranking-card .store-link')
+  await page.waitForFunction(() => location.search.includes('storeId='), { timeout: 20000 })
+  await new Promise((r) => setTimeout(r, 1200))
+  const drillState = await page.evaluate(() => ({
+    search: location.search,
+    chip: document.querySelector('.drill-chip')?.textContent.replace(/\s+/g, ' ').trim() || '',
+    rows: document.querySelectorAll('.ranking-card .el-table__body tr').length,
+  }))
+  assert(drillState.search.includes('storeId='), '点击门店名应写入 storeId 查询参数')
+  assert(drillState.chip.includes('门店下钻'), '下钻后应显示门店下钻提示')
+  assert(drillState.rows === 1, `下钻后排行应只剩一行，实际 ${drillState.rows} 行`)
+
+  await page.click('.drill-clear')
+  await page.waitForFunction(() => !location.search.includes('storeId='), { timeout: 20000 })
+  // 返回全国后要等接口回流，不能靠固定 sleep
+  await page.waitForFunction(
+    () => document.querySelectorAll('.ranking-card .el-table__body tr').length > 1,
+    { timeout: 20000 },
+  )
+  const backRows = await page.evaluate(
+    () => document.querySelectorAll('.ranking-card .el-table__body tr').length,
+  )
+  assert(backRows > 1, '返回全国后排行应恢复多行')
+  console.log('DRILL', JSON.stringify({ drill: drillState, backRows }))
 
   console.log('DASHBOARD_VIEWS PASS', JSON.stringify({ dayState, monthState }, null, 2))
   if (problems.length) {

@@ -29,7 +29,8 @@ export class AnalyticsController {
     @Query('range') range?: string,
     @Query('month') month?: string,
     @Query('year') year?: string,
+    @Query('storeId') storeId?: string,
   ) {
-    return this.analytics.dashboard(request.actor, range, { month, year })
+    return this.analytics.dashboard(request.actor, range, { month, year, storeId })
   }
 }

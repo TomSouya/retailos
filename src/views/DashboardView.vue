@@ -1,5 +1,6 @@
 <script setup>
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import {
   ArrowRight,
@@ -29,6 +30,11 @@ import {
 } from '@/utils/format'
 
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+
+// 门店下钻：storeId 走 URL query，刷新与分享都能保留上下文
+const drillStoreId = computed(() => String(route.query.storeId || ''))
 const agent = useAgentStore()
 const dashboard = useDashboardStore()
 
@@ -113,9 +119,15 @@ const lastUpdatedText = computed(
   () =>
     dashboard.data?.updatedAt || formatDateTime(lastUpdated.value),
 )
-const scopeLabel = computed(() =>
-  auth.user?.key === 'owner' ? '全国' : auth.user?.scope || '当前范围',
+const drillStoreName = computed(
+  () =>
+    ranking.value.find((row) => row.id === drillStoreId.value)?.name ||
+    drillStoreId.value,
 )
+const scopeLabel = computed(() => {
+  if (drillStoreId.value) return drillStoreName.value
+  return auth.user?.key === 'owner' ? '全国' : auth.user?.scope || '当前范围'
+})
 const insight = computed(() => {
   const first = anomalies.value[0]
   if (first) {
@@ -138,7 +150,18 @@ function salesBarWidth(value) {
 }
 
 function loadOptions() {
-  return grain.value === 'month' ? { year: String(currentYear) } : {}
+  const options = grain.value === 'month' ? { year: String(currentYear) } : {}
+  return drillStoreId.value ? { ...options, storeId: drillStoreId.value } : options
+}
+
+function drillInto(row) {
+  if (!row?.id || row.id === drillStoreId.value) return
+  router.push({ query: { ...route.query, storeId: row.id } })
+}
+
+function clearDrill() {
+  const { storeId, ...rest } = route.query
+  router.push({ query: rest })
 }
 
 async function loadDashboard() {
@@ -157,6 +180,7 @@ watch(range, () => {
   loadDashboard()
 })
 watch(grain, loadDashboard)
+watch(drillStoreId, loadDashboard)
 
 const kpiCards = computed(() => {
   const current = kpis.value
@@ -437,8 +461,19 @@ function askAgent(text) {
       <div>
         <h1 class="page-title">经营驾驶舱</h1>
         <p class="page-subtitle">
-          {{ auth.user?.scope }} · 数据更新于 {{ lastUpdatedText }}
+          {{ drillStoreId ? `${drillStoreName} · 门店维度` : auth.user?.scope }} ·
+          数据更新于 {{ lastUpdatedText }}
         </p>
+      </div>
+
+      <div v-if="drillStoreId" class="drill-chip">
+        <span>
+          门店下钻 ·
+          {{ drillStoreName }}
+        </span>
+        <button type="button" class="drill-clear" @click="clearDrill">
+          返回全国
+        </button>
       </div>
 
       <div class="page-head-actions">
@@ -603,19 +638,36 @@ function askAgent(text) {
       <section class="card ranking-card">
         <div class="card-head">
           <div>
-            <h3 class="card-title">门店排行</h3>
-            <p class="card-subtitle">按销售额排序 · Top 6</p>
+            <h3 class="card-title">{{ drillStoreId ? '门店明细' : '门店排行' }}</h3>
+            <p class="card-subtitle">
+              {{ drillStoreId ? '当前只看这一家门店' : '按销售额排序 · Top 6' }}
+            </p>
           </div>
           <span class="pill">{{ scopeLabel }}</span>
         </div>
         <div class="card-body table-body">
-          <el-table :data="ranking" size="small">
+          <el-table
+            :data="ranking"
+            size="small"
+            :row-class-name="({ row }) => (row.id === drillStoreId ? 'is-drilled' : '')"
+          >
             <el-table-column label="#" width="42">
               <template #default="{ row, $index }">
                 <span class="rank mono">{{ String(row.rank ?? $index + 1).padStart(2, '0') }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="name" label="门店" min-width="96" />
+            <el-table-column label="门店" min-width="96">
+              <template #default="{ row }">
+                <button
+                  type="button"
+                  class="store-link"
+                  :title="`查看 ${row.name} 的门店经营明细`"
+                  @click.stop="drillInto(row)"
+                >
+                  {{ row.name }}
+                </button>
+              </template>
+            </el-table-column>
             <el-table-column prop="region" label="区域" width="68" />
             <el-table-column label="销售额" align="right" min-width="132">
               <template #default="{ row }">
@@ -687,6 +739,120 @@ function askAgent(text) {
 </template>
 
 <style scoped>
+.store-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.store-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.store-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.store-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.drill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.drill-clear {
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.drill-clear:hover {
+  color: var(--accent);
+  border-color: var(--line);
+}
+
+.store-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.store-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.store-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.store-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.drill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.drill-clear {
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.drill-clear:hover {
+  color: var(--accent);
+  border-color: var(--line);
+}
+
 .bar-cell {
   position: relative;
   display: flex;
@@ -712,6 +878,120 @@ function askAgent(text) {
 
 .bar-cell .tabular {
   position: relative;
+}
+
+.store-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.store-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.store-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.store-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.drill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.drill-clear {
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.drill-clear:hover {
+  color: var(--accent);
+  border-color: var(--line);
+}
+
+.store-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.store-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.store-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+
+.store-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.drill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.drill-clear {
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.drill-clear:hover {
+  color: var(--accent);
+  border-color: var(--line);
 }
 
 .bar-cell {
