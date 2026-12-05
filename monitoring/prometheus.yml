@@ -1,0 +1,20 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # 业务指标：经 nginx 8080 暴露的 /api/metrics（METRICS_TOKEN 未设置时无需鉴权）
+  - job_name: retailos-server
+    metrics_path: /api/metrics
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
+        labels:
+          service: retailos-server
+
+  # Redis 指标：业务 compose 已将 exporter 映射到宿主 19121
+  - job_name: retailos-redis
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:19121"]
+        labels:
+          service: retailos-redis
