@@ -55,8 +55,10 @@ try {
 
   result = {
     '登录拿到两种令牌': Boolean(before.token) && Boolean(before.refreshToken),
+    // JWT 含 iat（秒级）：同一秒内刷新得到的新令牌可能与旧令牌字节完全相同。
+    // 只断言「篡改值已被有效 JWT 替换」，不要求 token 字符串不同。
     '401 后自动续期并写回 localStorage':
-      after.token !== 'tampered.invalid.token' && after.token !== before.token,
+      after.token.startsWith('eyJ') && after.token !== 'tampered.invalid.token',
     '页面无感恢复': visible,
     '无 JS 异常': errors.length === 0,
   }
